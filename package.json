@@ -24,7 +24,8 @@
     "load": "turbo run load --filter=@arena/bots --",
     "audit": "pnpm audit --audit-level=high --prod",
     "check:structure": "node scripts/check-structure.mjs",
-    "check:fly-config": "node scripts/check-fly-config.mjs infra/fly.game-server.toml"
+    "check:render-config": "node scripts/check-render-config.mjs",
+    "check:services": "node --env-file-if-exists=.env.production scripts/check-services.mjs"
   },
   "devDependencies": {
     "@arena/config": "workspace:*",

@@ -1,6 +1,6 @@
 # Project Arena
 
-A real-time multiplayer browser arena game: a Next.js web app on Vercel and Colyseus game servers on Fly.io. The design is in the SRS (v2).
+A real-time multiplayer browser arena game: a Next.js web app on Vercel and a Colyseus game server on Render. The design is in the SRS (v2).
 
 **Status:** Sprint 0 (M0): foundations and the Fly.io hosting spike.
 
@@ -41,21 +41,28 @@ If a required variable is missing, the server exits and names it:
 | `pnpm build` | Build everything |
 | `pnpm audit` | Audit production dependencies |
 | `pnpm check:structure` | Check the repository layout against SRS §6 |
-| `pnpm check:fly-config` | Validate `infra/fly.game-server.toml` |
+| `pnpm check:render-config` | Validate the game-server service in `render.yaml` |
+| `pnpm check:services` | Check that the production Postgres and Redis in `.env.production` answer (connect, pub/sub) |
 
 ## Repository layout (SRS §6)
 
 ```
 apps/        web (Next.js) · game-server (Colyseus) · bots (load-test clients)
 packages/    game-core · bot-brain · game-client · protocol · db · config
-infra/       docker-compose.yml · fly.game-server.toml · grafana/
-.github/     workflows/ci.yml (PR pipeline) · workflows/deploy-game-server.yml
+infra/       docker-compose.yml · grafana/
+.github/     workflows/ci.yml (PR pipeline)
+render.yaml  game-server hosting (Render Blueprint)
 ```
 
 ## Deployment
 
 - **Web:** Vercel Git integration with root directory `apps/web`. Every PR gets a preview, and `main` deploys to production.
-- **Game server:** `fly deploy` from `.github/workflows/deploy-game-server.yml` after CI passes on `main`. One region (`syd`), HTTPS/WSS only, bluegreen deploys, `kill_timeout = 240`.
+- **Game server:** a free Render web service defined in `render.yaml` (Docker, region `singapore`). Render deploys `main` only after every CI check passes, and gives the old instance 240 s to finish its matches.
+  1. Put the production `DATABASE_URL` (Supabase session pooler, port 5432) and `REDIS_URL` (`rediss://`) in `.env.production` and run `pnpm check:services`.
+  2. Render dashboard → **New → Blueprint** → pick this repository, and paste the two values when asked.
+  3. In Vercel, set `NEXT_PUBLIC_GAME_SERVER_URL` to `wss://<service>.onrender.com`.
+  4. **Keep it awake:** free services sleep after 15 minutes without HTTP requests or WebSocket messages. Create a job at [cron-job.org](https://cron-job.org) (or an UptimeRobot monitor) that requests `https://<service>.onrender.com/healthz` every 5 minutes.
+- **Free plan limits:** 0.1 CPU / 512 MB, and 750 instance hours per workspace per month. One always-on service uses 720–744 hours, so run no other free Render service in that workspace or all of them are suspended until the next month. Render may also restart a free service at any time, which ends running matches.
 
 ## Main versions
 

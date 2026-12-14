@@ -1,0 +1,52 @@
+# Render Blueprint for the game server (apps/game-server), free plan.
+#
+# First time: Render dashboard → New → Blueprint → pick this repository.
+# Render reads this file and asks for the values marked `sync: false`.
+# After that, every push to main deploys once CI passes (autoDeployTrigger).
+#
+# Free plan limits (render.com/docs/free): 0.1 CPU / 512 MB, 750 instance
+# hours per workspace per month (one always-on service uses 720-744), sleeps
+# after 15 min without HTTP requests or WebSocket messages, and Render may
+# restart it at any time. An external cron pinging /healthz every 5 min keeps
+# it awake (see README → Deployment).
+#
+# scripts/check-render-config.mjs validates this file in CI.
+
+services:
+  - type: web
+    name: arena-game-server
+    runtime: docker
+    plan: free
+    region: singapore              # Closest Render region to Sydney. Can't be changed after creation.
+    dockerfilePath: ./apps/game-server/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeployTrigger: checksPass  # Deploy main only after every CI check passes.
+    # On deploy, Render sends SIGTERM to the old instance 60 s after the new one
+    # is live, then waits this long before SIGKILL. 240 s >= 210 s: 10 s wait +
+    # 5 s countdown + 180 s match + 10 s results + margin (SRS §11). Max 300.
+    maxShutdownDelaySeconds: 240
+    # Only redeploy (and restart running matches) when the game server can change.
+    buildFilter:
+      paths:
+        - apps/game-server/**
+        - packages/**
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - turbo.json
+        - render.yaml
+      ignoredPaths:
+        - "**/__tests__/**"
+        - "**/*.md"
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "2567"
+      - key: KILL_TIMEOUT_S        # Must equal maxShutdownDelaySeconds above.
+        value: "240"
+      - key: DATABASE_URL          # Supabase session pooler, port 5432.
+        sync: false
+      - key: REDIS_URL             # Upstash, rediss://
+        sync: false

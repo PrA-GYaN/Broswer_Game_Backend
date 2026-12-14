@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: node scripts/check-structure.mjs
-      - run: node scripts/check-fly-config.mjs infra/fly.game-server.toml
+      - run: node scripts/check-render-config.mjs
 
   lint:
     name: Lint

@@ -24,7 +24,7 @@ const files = [
   "pnpm-workspace.yaml",
   "turbo.json",
   "infra/docker-compose.yml",
-  "infra/fly.game-server.toml",
+  "render.yaml",
   ".env.example",
 ];
 
