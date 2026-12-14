@@ -57,7 +57,7 @@ render.yaml  game-server hosting (Render Blueprint)
 ## Deployment
 
 - **Web:** Vercel Git integration with root directory `apps/web`. Every PR gets a preview, and `main` deploys to production.
-- **Game server:** a free Render web service defined in `render.yaml` (Docker, region `singapore`). Render deploys `main` only after every CI check passes, and gives the old instance 240 s to finish its matches.
+- **Game server:** a free Render web service defined in `render.yaml` (Docker, region `singapore`). Render deploys `main` only after every CI check passes. On the free plan the old instance is stopped about 90 s after the new one goes live (60 s, then a fixed 30 s shutdown delay), so a match running during a deploy can be cut short.
   1. Put the production `DATABASE_URL` (Supabase session pooler, port 5432) and `REDIS_URL` (`rediss://`) in `.env.production` and run `pnpm check:services`.
   2. Render dashboard → **New → Blueprint** → pick this repository, and paste the two values when asked.
   3. In Vercel, set `NEXT_PUBLIC_GAME_SERVER_URL` to `wss://<service>.onrender.com`.

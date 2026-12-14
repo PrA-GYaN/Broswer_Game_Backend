@@ -22,10 +22,10 @@ services:
     dockerContext: .
     healthCheckPath: /healthz
     autoDeployTrigger: checksPass  # Deploy main only after every CI check passes.
-    # On deploy, Render sends SIGTERM to the old instance 60 s after the new one
-    # is live, then waits this long before SIGKILL. 240 s >= 210 s: 10 s wait +
-    # 5 s countdown + 180 s match + 10 s results + margin (SRS §11). Max 300.
-    maxShutdownDelaySeconds: 240
+    # No maxShutdownDelaySeconds: the free plan rejects it. On deploy, Render sends
+    # SIGTERM to the old instance 60 s after the new one is live and SIGKILL 30 s
+    # later, so a match running during a deploy can be cut short (a full match
+    # needs 210 s, SRS §11). On a paid plan, set it to 240 and KILL_TIMEOUT_S to match.
     # Only redeploy (and restart running matches) when the game server can change.
     buildFilter:
       paths:
@@ -44,8 +44,8 @@ services:
         value: production
       - key: PORT
         value: "2567"
-      - key: KILL_TIMEOUT_S        # Must equal maxShutdownDelaySeconds above.
-        value: "240"
+      - key: KILL_TIMEOUT_S        # Render's shutdown delay: fixed at 30 s on the free plan.
+        value: "30"
       - key: DATABASE_URL          # Supabase session pooler, port 5432.
         sync: false
       - key: REDIS_URL             # Upstash, rediss://

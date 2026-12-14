@@ -5,9 +5,11 @@
  *   node scripts/check-render-config.mjs [render.yaml]
  *
  * Errors (exit 1): not a Docker web service, a missing Dockerfile or health
- * check, or a shutdown delay outside Render's 1-300 s range.
- * Warnings: a shutdown delay below what a full match needs, or KILL_TIMEOUT_S
- * not matching it (the server would plan its drain on the wrong budget).
+ * check, a shutdown delay outside Render's 1-300 s range, or a shutdown delay
+ * on the free plan (Render rejects the Blueprint).
+ * Warnings: a paid-plan shutdown delay below what a full match needs, or
+ * KILL_TIMEOUT_S not matching the delay in effect (the server would plan its
+ * drain on the wrong budget).
  */
 import { existsSync, readFileSync } from "node:fs";
 
@@ -36,23 +38,29 @@ else if (!existsSync(dockerfile)) fail(`dockerfilePath ${dockerfile} does not ex
 
 if (!field("healthCheckPath")?.startsWith("/")) fail("healthCheckPath is missing (zero-downtime deploys need it).");
 
+const free = field("plan") === "free";
 const delayRaw = field("maxShutdownDelaySeconds");
 const delay = Number(delayRaw);
 if (delayRaw === undefined) {
-  warn(`maxShutdownDelaySeconds is not set; Render's 30 s default applies and matches will be cut short on deploy.`);
+  // On the free plan the 30 s default is a known, documented limit (render.yaml), not a warning.
+  if (!free) warn(`maxShutdownDelaySeconds is not set; Render's 30 s default applies and matches will be cut short on deploy.`);
+} else if (free) {
+  fail(`maxShutdownDelaySeconds is not supported on the free plan (Render rejects the Blueprint). Remove it; the delay is fixed at 30 s.`);
 } else if (!Number.isInteger(delay) || delay < 1 || delay > 300) {
   fail(`maxShutdownDelaySeconds = ${delayRaw} is outside Render's 1-300 s range.`);
 } else if (delay < REQUIRED) {
   warn(`maxShutdownDelaySeconds = ${delay} is below the ${REQUIRED} s a full match needs (SRS §11).`);
 }
 
+const effectiveDelay = delayRaw ?? "30";
 const kill = envVar("KILL_TIMEOUT_S");
-if (delayRaw !== undefined && kill !== delayRaw) {
-  warn(`KILL_TIMEOUT_S (${kill ?? "unset"}) does not match maxShutdownDelaySeconds (${delayRaw}).`);
+if (kill !== effectiveDelay) {
+  warn(`KILL_TIMEOUT_S (${kill ?? "unset"}) does not match the ${effectiveDelay} s shutdown delay Render applies.`);
 }
 
 if (errors) process.exit(1);
 console.log(
   `render.yaml OK: ${field("name")} (${field("plan") ?? "default plan"}, ${field("region") ?? "oregon"}), ` +
-    `health check ${field("healthCheckPath")}, shutdown delay ${delayRaw ?? 30}s, deploys on ${field("autoDeployTrigger") ?? "commit"}`,
+    `health check ${field("healthCheckPath")}, shutdown delay ${effectiveDelay}s${delayRaw ? "" : " (Render default)"}, ` +
+    `deploys on ${field("autoDeployTrigger") ?? "commit"}`,
 );
