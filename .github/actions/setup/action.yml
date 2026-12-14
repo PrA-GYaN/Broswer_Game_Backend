@@ -1,0 +1,39 @@
+name: Setup workspace
+description: Node (from .nvmrc), pnpm, cached pnpm store + node_modules + Turborepo cache, frozen install.
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v6
+      # Version comes from "packageManager" in package.json.
+
+    - uses: actions/setup-node@v7
+      with:
+        node-version-file: .nvmrc
+
+    - name: Locate pnpm store
+      id: pnpm-store
+      shell: bash
+      run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+    # R50-04: cache the pnpm store and node_modules between runs.
+    - name: Cache pnpm store and node_modules
+      uses: actions/cache@v6
+      with:
+        path: |
+          ${{ steps.pnpm-store.outputs.path }}
+          node_modules
+          apps/*/node_modules
+          packages/*/node_modules
+        key: pnpm-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+        restore-keys: pnpm-${{ runner.os }}-
+
+    - name: Cache Turborepo
+      uses: actions/cache@v6
+      with:
+        path: .turbo/cache
+        key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
+        restore-keys: turbo-${{ runner.os }}-${{ github.job }}-
+
+    - name: Install dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile

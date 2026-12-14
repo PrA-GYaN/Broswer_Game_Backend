@@ -1,0 +1,44 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":pinAllExceptPeerDependencies", ":semanticCommitTypeAll(chore)"],
+  "timezone": "Australia/Sydney",
+  "schedule": ["before 6am on monday"],
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "rangeStrategy": "pin",
+  "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on the first day of the month"] },
+  "vulnerabilityAlerts": { "enabled": true, "labels": ["security"], "schedule": ["at any time"] },
+  "osvVulnerabilityAlerts": true,
+  "labels": ["dependencies"],
+  "packageRules": [
+    {
+      "description": "Group non-major dev-tool updates into one weekly PR.",
+      "matchDepTypes": ["devDependencies"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "dev tooling (non-major)"
+    },
+    {
+      "description": "Colyseus is pre-1.0 and changes API between minors: upgrade on purpose, never batched (TECH_STACK.md).",
+      "matchPackageNames": ["colyseus", "/^@colyseus\\//"],
+      "groupName": "colyseus",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Keep Next.js and React together.",
+      "matchPackageNames": ["next", "react", "react-dom", "@types/react", "@types/react-dom"],
+      "groupName": "next and react"
+    },
+    {
+      "description": "Docker images in compose and Dockerfile stay pinned; Node major follows .nvmrc manually.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["node"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "GitHub Actions: group and pin.",
+      "matchManagers": ["github-actions"],
+      "groupName": "github actions"
+    }
+  ]
+}

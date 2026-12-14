@@ -1,0 +1,124 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "globalEnv": [
+    "NODE_ENV",
+    "CI"
+  ],
+  "tasks": {
+    "build": {
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": [
+        "dist/**",
+        ".next/**",
+        "!.next/cache/**"
+      ],
+      "env": [
+        "NEXT_PUBLIC_GAME_SERVER_URL",
+        "NEXT_PUBLIC_POSTHOG_KEY",
+        "VERCEL_ENV",
+        "REQUIRE_DEPLOY_ENV",
+        "SENTRY_DSN"
+      ]
+    },
+    "lint": {
+      "dependsOn": [
+        "^build"
+      ]
+    },
+    "type-check": {
+      "dependsOn": [
+        "^build"
+      ]
+    },
+    "test": {
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": []
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true,
+      "dependsOn": [
+        "^build"
+      ],
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "REDIS_URL",
+        "PORT",
+        "KILL_TIMEOUT_S",
+        "GAME_SERVER_PUBLIC_ADDRESS",
+        "GAME_TOKEN_*",
+        "BETTER_AUTH_SECRET",
+        "GOOGLE_CLIENT_*",
+        "GITHUB_CLIENT_*",
+        "SENTRY_DSN",
+        "FLY_*",
+        "NEXT_PUBLIC_*"
+      ]
+    },
+    "start": {
+      "dependsOn": [
+        "build"
+      ],
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "REDIS_URL",
+        "PORT",
+        "KILL_TIMEOUT_S",
+        "GAME_SERVER_PUBLIC_ADDRESS",
+        "GAME_TOKEN_*",
+        "BETTER_AUTH_SECRET",
+        "GOOGLE_CLIENT_*",
+        "GITHUB_CLIENT_*",
+        "SENTRY_DSN",
+        "FLY_*",
+        "NEXT_PUBLIC_*"
+      ]
+    },
+    "db:migrate": {
+      "dependsOn": [
+        "build"
+      ],
+      "cache": false,
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "REDIS_URL",
+        "PORT",
+        "KILL_TIMEOUT_S",
+        "GAME_SERVER_PUBLIC_ADDRESS",
+        "GAME_TOKEN_*",
+        "BETTER_AUTH_SECRET",
+        "GOOGLE_CLIENT_*",
+        "GITHUB_CLIENT_*",
+        "SENTRY_DSN",
+        "FLY_*",
+        "NEXT_PUBLIC_*"
+      ]
+    },
+    "load": {
+      "dependsOn": [
+        "build"
+      ],
+      "cache": false,
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "REDIS_URL",
+        "PORT",
+        "KILL_TIMEOUT_S",
+        "GAME_SERVER_PUBLIC_ADDRESS",
+        "GAME_TOKEN_*",
+        "BETTER_AUTH_SECRET",
+        "GOOGLE_CLIENT_*",
+        "GITHUB_CLIENT_*",
+        "SENTRY_DSN",
+        "FLY_*",
+        "NEXT_PUBLIC_*"
+      ]
+    }
+  }
+}

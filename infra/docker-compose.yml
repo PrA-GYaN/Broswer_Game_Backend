@@ -1,0 +1,45 @@
+# Local development and CI services (PLT-03, SRS §6, §16).
+#   docker compose -f infra/docker-compose.yml up -d --wait
+# Images are official and pinned. Testcontainers uses the same tags
+# (packages/db/__tests__/harness.db.test.ts).
+name: arena
+
+services:
+  postgres:
+    image: postgres:17.7-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-arena}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-arena}
+      POSTGRES_DB: ${POSTGRES_DB:-arena}
+    ports:
+      # Bound to localhost only: development credentials must not be reachable from the network.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  redis:
+    image: redis:7.4.7-alpine
+    restart: unless-stopped
+    # Append-only file so local leaderboards survive restarts (Redis is derived data in prod).
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+      start_period: 2s
+
+volumes:
+  postgres-data:
+  redis-data:

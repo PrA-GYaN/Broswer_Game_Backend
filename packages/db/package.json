@@ -1,0 +1,38 @@
+{
+  "name": "@arena/db",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Drizzle schema, migrations, queries. Schema arrives in Sprint 5.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "eslint .",
+    "type-check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --dir __tests__ --exclude '**/*.db.test.ts'",
+    "test:db": "vitest run __tests__/harness.db.test.ts",
+    "db:migrate": "node --env-file-if-exists=../../.env dist/migrate.js"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@arena/config": "workspace:*",
+    "@types/node": "26.6.12",
+    "eslint": "10.17.0",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2",
+    "@types/pg": "8.23.1",
+    "@testcontainers/postgresql": "12.2.2",
+    "@testcontainers/redis": "12.2.2",
+    "ioredis": "5.11.1"
+  }
+}

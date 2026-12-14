@@ -1,0 +1,12 @@
+{
+  "extends": "@arena/config/tsconfig/node.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "include": [
+    "src",
+    "__tests__",
+    "spike"
+  ]
+}

@@ -1,0 +1,69 @@
+# Game-server production deploy (CI-04, SRS §14.3). Runs on every push to main
+# once CI is green. The web app deploys through Vercel's Git integration
+# (preview per PR, production on main), so it needs no workflow here.
+name: Deploy game server
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-game-server
+  cancel-in-progress: false   # never cancel a running deploy
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      FLY_APP: arena-game-server
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: superfly/flyctl-actions/setup-flyctl@v1
+
+      # R85-03: fail with an explicit message if secrets are missing.
+      - name: Check deploy secrets
+        run: |
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::error title=Missing secret::FLY_API_TOKEN is not set in the 'production' environment secrets."; exit 1
+          fi
+          set -o pipefail
+          names=$(flyctl secrets list --app "$FLY_APP" --json | jq -r '.[].Name')
+          missing=""
+          for s in REDIS_URL DATABASE_URL; do
+            echo "$names" | grep -qx "$s" || missing="$missing $s"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error title=Missing Fly secrets::Set with 'fly secrets set --app $FLY_APP':$missing"; exit 1
+          fi
+
+      # R85-04: an unsupported kill_timeout falls back to Fly's default with a warning.
+      - name: Validate fly config
+        run: node scripts/check-fly-config.mjs infra/fly.game-server.toml --out "$RUNNER_TEMP/fly.toml"
+
+      - name: Deploy
+        run: >
+          flyctl deploy .
+          --config "$RUNNER_TEMP/fly.toml"
+          --dockerfile apps/game-server/Dockerfile
+          --app "$FLY_APP"
+          --remote-only
+
+      - name: Smoke test (HTTPS only)
+        run: |
+          host="https://$FLY_APP.fly.dev"
+          curl -fsS "$host/healthz" | tee /dev/stderr | jq -e '.status == "ok" and .redis == true'
+          # Plain HTTP must redirect to HTTPS (force_https), never serve content.
+          code=$(curl -s -o /dev/null -w '%{http_code}' "http://$FLY_APP.fly.dev/healthz")
+          [ "$code" = "301" ] || { echo "::error::Expected 301 from plain HTTP, got $code"; exit 1; }

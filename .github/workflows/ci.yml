@@ -1,0 +1,169 @@
+# Pull-request pipeline (CI-01, CI-02, SRS §14, R30-08, R30-09).
+# Every stage is a separate required job, so any failure blocks the PR.
+# Runs entirely on free GitHub-hosted runners; no paid staging environment (R40-04).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+  # Local-only credentials matching infra/docker-compose.yml. Not secrets.
+  DATABASE_URL: postgres://arena:arena@localhost:5432/arena
+  REDIS_URL: redis://localhost:6379
+
+jobs:
+  structure:
+    name: Repository structure (SRS §6)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: node scripts/check-structure.mjs
+      - run: node scripts/check-fly-config.mjs infra/fly.game-server.toml
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: pnpm lint
+
+  type-check:
+    name: Type check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: pnpm type-check
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: pnpm test
+
+  integration:
+    name: Room integration tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: pnpm turbo run build --filter=@arena/game-server^...
+      - run: pnpm test:integration
+
+  determinism:
+    name: Determinism tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: pnpm test:determinism
+
+  database:
+    name: Database tests (Testcontainers)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: pnpm turbo run build --filter=@arena/db
+      - run: pnpm test:db
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: pnpm build
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      # Fails on high/critical advisories in production dependencies (CI-06).
+      - run: pnpm audit --prod --audit-level=high
+      # Dev-tool advisories are reported but do not block.
+      - run: pnpm audit --audit-level=high || echo "::warning title=audit::Dev-dependency advisories found (non-blocking)."
+
+  docker-image:
+    name: Game-server Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f apps/game-server/Dockerfile -t arena-game-server:ci .
+
+  e2e:
+    name: End-to-end (stack inside CI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+
+      - name: Start Postgres and Redis (docker compose)
+        id: compose
+        run: docker compose -f infra/docker-compose.yml up -d --wait --wait-timeout 60
+
+      # R85-02: abort with the service logs if a service is not healthy.
+      - name: Compose service logs (on failure)
+        if: failure() && steps.compose.outcome == 'failure'
+        run: |
+          docker compose -f infra/docker-compose.yml ps
+          docker compose -f infra/docker-compose.yml logs --no-color
+          exit 1
+
+      - name: Build
+        run: pnpm build
+        env:
+          NEXT_PUBLIC_GAME_SERVER_URL: ws://localhost:2567
+
+      - name: Placeholder migration
+        run: pnpm db:migrate
+
+      - name: Install Playwright browser
+        run: pnpm --filter @arena/web exec playwright install --with-deps chromium
+
+      # Playwright starts the game server (:2567) and `next start` (:3000) itself.
+      - name: Run end-to-end tests
+        run: pnpm e2e
+        env:
+          E2E_START_SERVERS: "1"
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report
+          retention-days: 7
+
+      - name: Stop services
+        if: always()
+        run: docker compose -f infra/docker-compose.yml down -v
+
+  # Single required check for branch protection: fails if any stage failed.
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [structure, lint, type-check, unit, integration, determinism, database, build, audit, docker-image, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check all stages
+        run: |
+          echo '${{ toJSON(needs) }}' | jq -e 'to_entries | all(.value.result == "success")' > /dev/null \
+            || { echo "One or more CI stages failed."; exit 1; }

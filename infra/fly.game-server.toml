@@ -1,0 +1,46 @@
+# Fly.io config for apps/game-server (PLT-06, CI-04, R55-06, ADR-010).
+# Deploy from the repository root:
+#   fly deploy . --config infra/fly.game-server.toml --dockerfile apps/game-server/Dockerfile
+#
+# Fly enforces kill_timeout <= 300 s (docs.fly.io/reference/configuration).
+# scripts/check-fly-config.mjs validates this file before every deploy.
+
+app = "arena-game-server"          # Change if the name is taken; keep in sync with FLY_APP in deploy workflow.
+primary_region = "syd"             # Initial single region (ADR-010). Change if the player base is elsewhere.
+kill_signal = "SIGTERM"
+kill_timeout = 240                 # >= 210 s: 10 s wait + 5 s countdown + 180 s match + 10 s results + margin (SRS §11)
+
+[deploy]
+  # Spike Q2 recommendation (ADR-010). bluegreen needs at least one health check.
+  strategy = "bluegreen"
+  wait_timeout = "10m"
+
+[env]
+  NODE_ENV = "production"
+  PORT = "2567"
+  KILL_TIMEOUT_S = "240"           # Must equal kill_timeout above.
+
+[http_service]
+  internal_port = 2567
+  force_https = true               # HTTP -> 301 to HTTPS. TLS terminates at Fly Proxy, so ws:// is never served publicly.
+  # At least one game machine must always run (SRS §11 cost note). Never auto-stop:
+  # a machine cannot be stopped mid-match.
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 400
+    hard_limit = 500
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "10s"
+    timeout = "3s"
+    method = "GET"
+    path = "/healthz"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
