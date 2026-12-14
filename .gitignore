@@ -1,0 +1,19 @@
+node_modules/
+dist/
+.next/
+.turbo/
+out/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+next-env.d.ts
+
+# Environment files: only .env.example is committed (SEC-06)
+.env
+.env.*
+!.env.example
+
+.vercel/
+.DS_Store
+*.log
