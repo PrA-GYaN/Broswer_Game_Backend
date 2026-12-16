@@ -3,10 +3,10 @@ description: Node (from .nvmrc), pnpm, cached pnpm store + node_modules + Turbor
 runs:
   using: composite
   steps:
-    - uses: pnpm/action-setup@v6
+    - uses: pnpm/action-setup@v6.1.1
       # Version comes from "packageManager" in package.json.
 
-    - uses: actions/setup-node@v7
+    - uses: actions/setup-node@v7.2.0
       with:
         node-version-file: .nvmrc
 
@@ -17,7 +17,7 @@ runs:
 
     # R50-04: cache the pnpm store and node_modules between runs.
     - name: Cache pnpm store and node_modules
-      uses: actions/cache@v6
+      uses: actions/cache@v6.1.0
       with:
         path: |
           ${{ steps.pnpm-store.outputs.path }}
@@ -28,7 +28,7 @@ runs:
         restore-keys: pnpm-${{ runner.os }}-
 
     - name: Cache Turborepo
-      uses: actions/cache@v6
+      uses: actions/cache@v6.1.0
       with:
         path: .turbo/cache
         key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
