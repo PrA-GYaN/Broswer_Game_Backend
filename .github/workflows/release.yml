@@ -1,0 +1,69 @@
+# Publishes the shared packages to npm (S1-T16) with npm trusted publishing:
+# GitHub's OIDC token proves the release comes from this workflow, so no npm
+# token is stored anywhere. Each package must be linked to this workflow once
+# on npmjs.com (package → Settings → Trusted publishing).
+#
+# Release a package by bumping its version on main, then pushing a tag:
+#   git tag arena-protocol-v0.2.0 && git push origin arena-protocol-v0.2.0
+#   git tag arena-game-core-v0.2.0 && git push origin arena-game-core-v0.2.0
+name: Release
+
+on:
+  push:
+    tags:
+      - "arena-protocol-v*"
+      - "arena-game-core-v*"
+
+permissions:
+  contents: read
+  id-token: write # npm trusted publishing (OIDC)
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve package from tag
+        id: pkg
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          case "$tag" in
+            arena-protocol-v*)  dir=packages/protocol;  version="${tag#arena-protocol-v}" ;;
+            arena-game-core-v*) dir=packages/game-core; version="${tag#arena-game-core-v}" ;;
+            *) echo "Unknown tag $tag"; exit 1 ;;
+          esac
+          name=$(jq -r .name "$dir/package.json")
+          actual=$(jq -r .version "$dir/package.json")
+          if [ "$actual" != "$version" ]; then
+            echo "::error::Tag says $version but $dir/package.json says $actual. Bump the version on main first."
+            exit 1
+          fi
+          # Only release code that is on main (and so passed CI).
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$tag does not point to a commit on main."; exit 1; }
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "Releasing $name@$version from $dir"
+
+      - uses: ./.github/actions/setup
+
+      - name: Build
+        run: pnpm turbo run build --filter=${{ steps.pkg.outputs.name }}
+
+      - name: Test
+        run: pnpm turbo run test --filter=${{ steps.pkg.outputs.name }}
+
+      # pnpm pack rewrites workspace: versions; npm publish handles the OIDC exchange.
+      - name: Pack
+        run: pnpm --filter ${{ steps.pkg.outputs.name }} pack --pack-destination "$RUNNER_TEMP/pkg"
+
+      - name: Publish
+        run: npm publish "$RUNNER_TEMP"/pkg/*.tgz --access public

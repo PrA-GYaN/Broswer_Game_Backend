@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { Application } from "express";
-import { HELLO_ROOM } from "@arena/protocol";
+import { HELLO_ROOM } from "@pragyan0000/arena-protocol";
 
 const require = createRequire(import.meta.url);
 

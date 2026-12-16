@@ -1,8 +1,16 @@
 {
-  "name": "@arena/game-core",
-  "version": "0.0.0",
-  "private": true,
-  "description": "Pure, deterministic simulation (SRS \u00a76). Skeleton until Sprint 1.",
+  "name": "@pragyan0000/arena-game-core",
+  "version": "0.1.0",
+  "description": "Project Arena game rules: the pure, deterministic simulation shared by the game server and the browser client.",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PrA-GYaN/Broswer_Game_Backend.git",
+    "directory": "packages/game-core"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "exports": {
     ".": {
@@ -20,7 +28,6 @@
     "test": "vitest run --dir __tests__ --exclude '**/*.db.test.ts'",
     "test:determinism": "vitest run __tests__/determinism.test.ts"
   },
-  "dependencies": {},
   "devDependencies": {
     "@arena/config": "workspace:*",
     "@types/node": "26.6.12",

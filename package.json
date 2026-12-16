@@ -15,7 +15,7 @@
     "test": "turbo run test",
     "test:unit": "turbo run test",
     "test:integration": "pnpm --filter @arena/game-server test:integration",
-    "test:determinism": "pnpm --filter @arena/game-core test:determinism",
+    "test:determinism": "pnpm --filter @pragyan0000/arena-game-core test:determinism",
     "test:db": "pnpm --filter @arena/db test:db",
     "e2e": "pnpm --filter @arena/game-server test:e2e",
     "db:migrate": "turbo run db:migrate --filter=@arena/db",

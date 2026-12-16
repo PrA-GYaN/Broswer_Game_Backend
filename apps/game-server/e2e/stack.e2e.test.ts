@@ -7,7 +7,7 @@
  * Start the stack first (CI does this), then run `pnpm e2e`.
  */
 import { Client } from "@colyseus/sdk";
-import { HELLO_ROOM } from "@arena/protocol";
+import { HELLO_ROOM } from "@pragyan0000/arena-protocol";
 import { describe, expect, it } from "vitest";
 
 const GAME_SERVER_WS = process.env.E2E_GAME_SERVER_URL ?? "ws://localhost:2567";
