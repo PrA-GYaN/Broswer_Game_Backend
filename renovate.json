@@ -13,6 +13,15 @@
   "vulnerabilityAlerts": { "enabled": true, "labels": ["security"], "schedule": ["at any time"] },
   "osvVulnerabilityAlerts": true,
   "labels": ["dependencies"],
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/__fixtures__/**"
+  ],
   "customManagers": [
     {
       "customType": "regex",
