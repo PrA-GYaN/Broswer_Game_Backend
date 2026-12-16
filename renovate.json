@@ -1,8 +1,14 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", ":pinAllExceptPeerDependencies", ":semanticCommitTypeAll(chore)"],
+  "extends": [
+    "config:recommended",
+    ":pinAllExceptPeerDependencies",
+    ":semanticCommitTypeAll(chore)"
+  ],
   "timezone": "Australia/Sydney",
-  "schedule": ["* 0-5 * * 1"],
+  "schedule": [
+    "* 0-5 * * 1"
+  ],
   "prConcurrentLimit": 5,
   "prHourlyLimit": 2,
   "rangeStrategy": "pin",
@@ -11,10 +17,25 @@
   "dependencyDashboard": {
     "enabled": true
   },
-  "lockFileMaintenance": { "enabled": true, "schedule": ["* 0-5 1 * *"] },
-  "vulnerabilityAlerts": { "enabled": true, "labels": ["security"], "schedule": ["at any time"] },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "* 0-5 1 * *"
+    ]
+  },
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": [
+      "security"
+    ],
+    "schedule": [
+      "at any time"
+    ]
+  },
   "osvVulnerabilityAlerts": true,
-  "labels": ["dependencies"],
+  "labels": [
+    "dependencies"
+  ],
   "ignorePaths": [
     "**/node_modules/**",
     "**/bower_components/**",
@@ -28,58 +49,83 @@
     {
       "customType": "regex",
       "description": "Testcontainers image tags in the database test harness, so they move with infra/docker-compose.yml.",
-      "managerFilePatterns": ["/^packages/db/__tests__/harness\\.db\\.test\\.ts$/"],
-      "matchStrings": ["\"(?<depName>postgres|redis):(?<currentValue>[^\"]+)\""],
+      "managerFilePatterns": [
+        "/^packages/db/__tests__/harness\\.db\\.test\\.ts$/"
+      ],
+      "matchStrings": [
+        "\"(?<depName>postgres|redis):(?<currentValue>[^\"]+)\""
+      ],
       "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [
     {
       "description": "Group non-major dev-tool updates into one weekly PR.",
-      "matchDepTypes": ["devDependencies"],
-      "matchUpdateTypes": ["minor", "patch"],
+      "matchDepTypes": [
+        "devDependencies"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
       "groupName": "dev tooling (non-major)"
     },
     {
       "description": "Major upgrades (TypeScript, ioredis, Node, ...) can break code: they wait for approval on the Dependency Dashboard.",
-      "matchUpdateTypes": ["major"],
+      "matchUpdateTypes": [
+        "major"
+      ],
       "dependencyDashboardApproval": true
     },
     {
       "description": "Colyseus is pre-1.0 and changes API between minors: upgrade on purpose, never batched (TECH_STACK.md).",
-      "matchPackageNames": ["colyseus", "/^@colyseus\\//"],
+      "matchPackageNames": [
+        "colyseus",
+        "/^@colyseus\\//"
+      ],
       "groupName": "colyseus",
       "dependencyDashboardApproval": true
     },
     {
-      "description": "Keep Next.js and React together.",
-      "matchPackageNames": ["next", "react", "react-dom", "@types/react", "@types/react-dom"],
-      "groupName": "next and react"
-    },
-    {
       "description": "Docker images in compose and Dockerfile stay pinned; Node major follows .nvmrc manually.",
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["node"],
-      "matchUpdateTypes": ["major"],
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "node"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
       "enabled": false
     },
     {
       "description": "Local and CI Postgres must match production (Supabase runs PostgreSQL 17). Compose and the test harness update together.",
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["postgres"],
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "postgres"
+      ],
       "allowedVersions": "/^17\\./",
       "groupName": "postgres image"
     },
     {
       "description": "Stay on Redis 7.x until the production Redis (Upstash) version is checked. Compose and the test harness update together.",
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["redis"],
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "redis"
+      ],
       "allowedVersions": "/^7\\./",
       "groupName": "redis image"
     },
     {
       "description": "GitHub Actions: group and pin.",
-      "matchManagers": ["github-actions"],
+      "matchManagers": [
+        "github-actions"
+      ],
       "groupName": "github actions"
     }
   ]

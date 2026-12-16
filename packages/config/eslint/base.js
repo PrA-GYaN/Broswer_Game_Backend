@@ -6,7 +6,7 @@ import tseslint from "typescript-eslint";
 /** @type {import("typescript-eslint").ConfigArray} */
 export default tseslint.config(
   {
-    ignores: ["**/dist/**", "**/.next/**", "**/.turbo/**", "**/coverage/**", "**/playwright-report/**", "**/test-results/**", "**/next-env.d.ts"],
+    ignores: ["**/dist/**", "**/.turbo/**", "**/coverage/**"],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

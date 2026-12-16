@@ -4,7 +4,6 @@ import {
   gameServerEnvSchema,
   parseEnv,
   resolveDrainBudget,
-  webDeployEnvSchema,
 } from "../src/env.js";
 
 describe("parseEnv", () => {
@@ -27,13 +26,6 @@ describe("parseEnv", () => {
       expect(msg).toContain("REDIS_URL");
       expect(msg).toContain("DATABASE_URL");
     }
-  });
-
-  it("rejects an insecure game-server URL for deployed web builds (R85-03, SEC-01)", () => {
-    expect(() =>
-      parseEnv(webDeployEnvSchema, "web", { NEXT_PUBLIC_GAME_SERVER_URL: "ws://example.com" }),
-    ).toThrow(/NEXT_PUBLIC_GAME_SERVER_URL/);
-    expect(() => parseEnv(webDeployEnvSchema, "web", {})).toThrow(/NEXT_PUBLIC_GAME_SERVER_URL/);
   });
 });
 
