@@ -11,7 +11,7 @@
  *          existing connection survives (Q2) and how long the old machine drains (Q3).
  */
 import { Client } from "@colyseus/sdk";
-import { HELLO_ROOM } from "@arena/protocol";
+import { HELLO_ROOM } from "@pragyan0000/arena-protocol";
 
 type Reply = { reply: string; machineId: string | null; region: string | null };
 

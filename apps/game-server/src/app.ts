@@ -8,7 +8,7 @@ import { Server, matchMaker } from "@colyseus/core";
 import { RedisDriver } from "@colyseus/redis-driver";
 import { RedisPresence } from "@colyseus/redis-presence";
 import { WebSocketTransport } from "@colyseus/ws-transport";
-import { HELLO_ROOM, PROTOCOL_VERSION } from "@arena/protocol";
+import { HELLO_ROOM, PROTOCOL_VERSION } from "@pragyan0000/arena-protocol";
 import type { GameServerEnv } from "@arena/config/env";
 import { PROCESS_MACHINE_KEY, createFlyReplayHandler } from "./fly-routing.js";
 import { HelloRoom } from "./rooms/HelloRoom.js";

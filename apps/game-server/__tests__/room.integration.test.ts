@@ -5,7 +5,7 @@
  */
 import { Server } from "@colyseus/core";
 import { boot, type ColyseusTestServer } from "@colyseus/testing";
-import { HELLO_ROOM } from "@arena/protocol";
+import { HELLO_ROOM } from "@pragyan0000/arena-protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { HelloRoom } from "../src/rooms/HelloRoom.js";
 

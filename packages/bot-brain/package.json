@@ -20,7 +20,7 @@
     "test": "vitest run --dir __tests__ --exclude '**/*.db.test.ts'"
   },
   "dependencies": {
-    "@arena/protocol": "workspace:*"
+    "@pragyan0000/arena-protocol": "workspace:*"
   },
   "devDependencies": {
     "@arena/config": "workspace:*",

@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "@arena/config": "workspace:*",
-    "@arena/protocol": "workspace:*",
+    "@pragyan0000/arena-protocol": "workspace:*",
     "@colyseus/core": "0.18.30",
     "@colyseus/redis-driver": "0.18.7",
     "@colyseus/redis-presence": "0.18.6",

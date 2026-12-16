@@ -3,7 +3,7 @@
  * Redis driver) and message validation work end to end. No game logic.
  */
 import { Room, validate, type Client } from "@colyseus/core";
-import { helloMessageSchema } from "@arena/protocol";
+import { helloMessageSchema } from "@pragyan0000/arena-protocol";
 
 export interface HelloReply {
   reply: string;
