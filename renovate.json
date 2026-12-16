@@ -2,20 +2,37 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", ":pinAllExceptPeerDependencies", ":semanticCommitTypeAll(chore)"],
   "timezone": "Australia/Sydney",
-  "schedule": ["before 6am on monday"],
+  "schedule": ["* 0-5 * * 1"],
   "prConcurrentLimit": 5,
   "prHourlyLimit": 2,
   "rangeStrategy": "pin",
-  "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on the first day of the month"] },
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "dependencyDashboard": true,
+  "lockFileMaintenance": { "enabled": true, "schedule": ["* 0-5 1 * *"] },
   "vulnerabilityAlerts": { "enabled": true, "labels": ["security"], "schedule": ["at any time"] },
   "osvVulnerabilityAlerts": true,
   "labels": ["dependencies"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Testcontainers image tags in the database test harness, so they move with infra/docker-compose.yml.",
+      "managerFilePatterns": ["/^packages/db/__tests__/harness\\.db\\.test\\.ts$/"],
+      "matchStrings": ["\"(?<depName>postgres|redis):(?<currentValue>[^\"]+)\""],
+      "datasourceTemplate": "docker"
+    }
+  ],
   "packageRules": [
     {
       "description": "Group non-major dev-tool updates into one weekly PR.",
       "matchDepTypes": ["devDependencies"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "dev tooling (non-major)"
+    },
+    {
+      "description": "Major upgrades (TypeScript, ioredis, Node, ...) can break code: they wait for approval on the Dependency Dashboard.",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
     },
     {
       "description": "Colyseus is pre-1.0 and changes API between minors: upgrade on purpose, never batched (TECH_STACK.md).",
@@ -34,6 +51,20 @@
       "matchPackageNames": ["node"],
       "matchUpdateTypes": ["major"],
       "enabled": false
+    },
+    {
+      "description": "Local and CI Postgres must match production (Supabase runs PostgreSQL 17). Compose and the test harness update together.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["postgres"],
+      "allowedVersions": "/^17\\./",
+      "groupName": "postgres image"
+    },
+    {
+      "description": "Stay on Redis 7.x until the production Redis (Upstash) version is checked. Compose and the test harness update together.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["redis"],
+      "allowedVersions": "/^7\\./",
+      "groupName": "redis image"
     },
     {
       "description": "GitHub Actions: group and pin.",
