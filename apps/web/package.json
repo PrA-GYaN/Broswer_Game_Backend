@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@arena/config": "workspace:*",
-    "next": "16.5.1",
+    "next": "16.5.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
@@ -24,7 +24,7 @@
     "@colyseus/sdk": "0.18.10",
     "@playwright/test": "1.66.0",
     "@types/node": "26.6.12",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "eslint": "10.17.0",
     "typescript": "6.0.3",
