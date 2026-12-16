@@ -6,7 +6,7 @@ name: arena
 
 services:
   postgres:
-    image: postgres:17.7-alpine
+    image: postgres:17.12-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-arena}
