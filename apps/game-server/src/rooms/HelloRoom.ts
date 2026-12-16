@@ -2,8 +2,9 @@
  * Sprint 0 hello-world room. Proves the transport, matchmaking (through the
  * Redis driver) and message validation work end to end. No game logic.
  */
-import { Room, validate, type Client } from "@colyseus/core";
+import { validate, type Client } from "@colyseus/core";
 import { helloMessageSchema } from "@pragyan0000/arena-protocol";
+import { ArenaRoom } from "./ArenaRoom.js";
 
 export interface HelloReply {
   reply: string;
@@ -11,7 +12,7 @@ export interface HelloReply {
   region: string | null;
 }
 
-export class HelloRoom extends Room {
+export class HelloRoom extends ArenaRoom {
   override maxClients = 8;
 
   override messages = {

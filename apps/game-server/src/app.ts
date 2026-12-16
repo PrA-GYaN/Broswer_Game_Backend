@@ -10,8 +10,10 @@ import { RedisPresence } from "@colyseus/redis-presence";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { HELLO_ROOM, PROTOCOL_VERSION } from "@pragyan0000/arena-protocol";
 import type { GameServerEnv } from "@arena/config/env";
+import * as Sentry from "@sentry/node";
 import { PROCESS_MACHINE_KEY, createFlyReplayHandler } from "./fly-routing.js";
 import { HelloRoom } from "./rooms/HelloRoom.js";
+import { releaseFrom } from "./sentry.js";
 import { registerSpikeRoutes } from "./spike.js";
 
 export interface GameServerHandle {
@@ -57,6 +59,7 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
           machineId: env.FLY_MACHINE_ID ?? null,
           region: env.FLY_REGION ?? null,
           protocolVersion: PROTOCOL_VERSION,
+          release: releaseFrom(env) ?? null,
         });
       });
       // Spike Q1/Q2 evidence: which machine answered this request.
@@ -74,6 +77,8 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
       app.get("/", (_req, res) => {
         res.type("text/plain").send("Project Arena game server");
       });
+      // Report errors thrown by the routes above (OBS-02).
+      Sentry.setupExpressErrorHandler(app);
     },
     beforeListen: async () => {
       // Record processId -> machine so any machine can fly-replay to this one.
@@ -86,6 +91,8 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
   server.onShutdown(async () => {
     state.draining = true;
     await presence.hdel(PROCESS_MACHINE_KEY, matchMaker.processId).catch(() => undefined);
+    // Send any queued Sentry events before the process exits.
+    await Sentry.flush(2000);
   });
 
   return { server, presence, state };
