@@ -11,16 +11,16 @@ const optionalString = () =>
   z.preprocess((v) => (v === "" ? undefined : v), z.string().optional());
 const requiredString = () =>
   z.preprocess((v) => (v === "" ? undefined : v), z.string({ error: "is required but not set" }).min(1));
-const requiredUrl = (protocols: readonly string[]) =>
-  requiredString().pipe(
-    z.string().refine((v) => {
-      try {
-        return protocols.includes(new URL(v).protocol);
-      } catch {
-        return false;
-      }
-    }, `must be a URL using ${protocols.join(" or ")}`),
-  );
+const url = (protocols: readonly string[]) =>
+  z.string().refine((v) => {
+    try {
+      return protocols.includes(new URL(v).protocol);
+    } catch {
+      return false;
+    }
+  }, `must be a URL using ${protocols.join(" or ")}`);
+const requiredUrl = (protocols: readonly string[]) => requiredString().pipe(url(protocols));
+const optionalUrl = (protocols: readonly string[]) => optionalString().pipe(url(protocols).optional());
 
 const nodeEnv = z.enum(["development", "test", "production"]).default("development");
 
@@ -34,9 +34,14 @@ export const gameServerEnvSchema = z.object({
   GAME_TOKEN_PUBLIC_KEYS: optionalString(),
   // Optional until more than one machine runs (ADR-010).
   GAME_SERVER_PUBLIC_ADDRESS: optionalString(),
-  SENTRY_DSN: optionalString(),
+  /** Sentry project DSN (OBS-02). Unset: errors are only logged (local dev, CI). */
+  SENTRY_DSN: optionalUrl(["https:", "http:"]),
+  /** Release that Sentry events are tagged with. Defaults to RENDER_GIT_COMMIT. */
+  SENTRY_RELEASE: optionalString(),
   /** Mirror of fly.toml `kill_timeout`, so the process knows its drain budget (R85-04). */
   KILL_TIMEOUT_S: optionalString(),
+  // Injected by Render at runtime: the git SHA of the running deploy.
+  RENDER_GIT_COMMIT: optionalString(),
   // Injected by Fly.io at runtime.
   FLY_MACHINE_ID: optionalString(),
   FLY_REGION: optionalString(),

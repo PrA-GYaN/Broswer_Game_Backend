@@ -29,6 +29,20 @@ describe("parseEnv", () => {
   });
 });
 
+describe("SENTRY_DSN", () => {
+  const base = { REDIS_URL: "redis://localhost:6379", DATABASE_URL: "postgres://arena@localhost/arena" };
+
+  it("is optional, and an empty value counts as unset", () => {
+    expect(parseEnv(gameServerEnvSchema, "game-server", { ...base, SENTRY_DSN: "" }).SENTRY_DSN).toBeUndefined();
+  });
+
+  it("rejects a value that is not a URL", () => {
+    expect(() => parseEnv(gameServerEnvSchema, "game-server", { ...base, SENTRY_DSN: "not a dsn" })).toThrow(
+      /SENTRY_DSN: must be a URL/,
+    );
+  });
+});
+
 describe("resolveDrainBudget (R85-04)", () => {
   it("accepts 210-300 s without warning", () => {
     expect(resolveDrainBudget("240")).toEqual({ seconds: 240 });

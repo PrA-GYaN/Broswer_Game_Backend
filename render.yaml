@@ -50,3 +50,5 @@ services:
         sync: false
       - key: REDIS_URL             # Upstash, rediss://
         sync: false
+      - key: SENTRY_DSN            # Sentry → Project settings → Client Keys. Events are
+        sync: false                # tagged with RENDER_GIT_COMMIT, which Render sets.

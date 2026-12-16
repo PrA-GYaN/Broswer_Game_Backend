@@ -48,7 +48,7 @@
         "BETTER_AUTH_SECRET",
         "GOOGLE_CLIENT_*",
         "GITHUB_CLIENT_*",
-        "SENTRY_DSN",
+        "SENTRY_*",
         "FLY_*"
       ]
     },
@@ -68,7 +68,7 @@
         "BETTER_AUTH_SECRET",
         "GOOGLE_CLIENT_*",
         "GITHUB_CLIENT_*",
-        "SENTRY_DSN",
+        "SENTRY_*",
         "FLY_*"
       ]
     },

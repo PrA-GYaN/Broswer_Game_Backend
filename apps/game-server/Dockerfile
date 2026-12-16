@@ -21,4 +21,5 @@ COPY --from=build --chown=node:node /out ./
 USER node
 EXPOSE 2567
 # Exec form (no shell wrapper) so the host's SIGTERM reaches Node directly.
-CMD ["node", "dist/index.js"]
+# --import loads Sentry before any other module (OBS-02).
+CMD ["node", "--import", "./dist/instrument.js", "dist/index.js"]
