@@ -8,7 +8,9 @@
   "rangeStrategy": "pin",
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "lockFileMaintenance": { "enabled": true, "schedule": ["* 0-5 1 * *"] },
   "vulnerabilityAlerts": { "enabled": true, "labels": ["security"], "schedule": ["at any time"] },
   "osvVulnerabilityAlerts": true,
