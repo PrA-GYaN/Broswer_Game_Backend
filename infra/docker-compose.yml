@@ -25,7 +25,7 @@ services:
       start_period: 5s
 
   redis:
-    image: redis:7.4.7-alpine
+    image: redis:8.12.2-alpine
     restart: unless-stopped
     # Append-only file so local leaderboards survive restarts (Redis is derived data in prod).
     command: ["redis-server", "--appendonly", "yes"]
