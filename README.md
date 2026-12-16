@@ -2,7 +2,9 @@
 
 A real-time multiplayer browser arena game: a Next.js web app on Vercel and a Colyseus game server on Render. The design is in the SRS (v2).
 
-**Status:** Sprint 0 (M0): foundations and the Fly.io hosting spike.
+**Status:** Sprint 0 (M0): foundations and the hosting spike.
+
+> **Hosting note:** the game server was originally planned for Fly.io. It is hosted on Render's free plan until real users arrive, and then moves to Fly.io. Until then, production runs a single instance and deploys can cut a running match short (see Deployment).
 
 ## Local development (5 commands, NFR-07)
 
@@ -63,6 +65,8 @@ render.yaml  game-server hosting (Render Blueprint)
   3. In Vercel, set `NEXT_PUBLIC_GAME_SERVER_URL` to `wss://<service>.onrender.com`.
   4. **Keep it awake:** free services sleep after 15 minutes without HTTP requests or WebSocket messages. Create a job at [cron-job.org](https://cron-job.org) (or an UptimeRobot monitor) that requests `https://<service>.onrender.com/healthz` every 5 minutes.
 - **Free plan limits:** 0.1 CPU / 512 MB, and 750 instance hours per workspace per month. One always-on service uses 720–744 hours, so run no other free Render service in that workspace or all of them are suspended until the next month. Render may also restart a free service at any time, which ends running matches.
+- **Single instance:** Render sends each WebSocket to a random instance, so Colyseus can't run on more than one Render instance. That's fine during development.
+- **Later, Fly.io:** before real users arrive, the game server moves to Fly.io as originally planned. Fly can route a WebSocket to the machine that holds the room (`fly-replay`, already in `apps/game-server/src/fly-routing.ts`) and gives old machines up to 300 s to finish their matches. The Fly config removed in commit `8d94f67` is restored from git history for that move.
 
 ## Main versions
 
