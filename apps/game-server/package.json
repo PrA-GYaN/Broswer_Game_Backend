@@ -2,7 +2,7 @@
   "name": "@arena/game-server",
   "version": "0.0.0",
   "private": true,
-  "description": "Colyseus game server (SRS \u00a76). Sprint 0: hello-world room with RedisPresence + RedisDriver.",
+  "description": "Colyseus game server (SRS §6). Sprint 0: hello-world room with RedisPresence + RedisDriver.",
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
@@ -14,7 +14,8 @@
     "test": "vitest run --dir __tests__ --exclude '**/*.integration.test.ts'",
     "test:integration": "vitest run __tests__/room.integration.test.ts",
     "spike:routing": "tsx spike/ws-routing.ts routing",
-    "spike:hold": "tsx spike/ws-routing.ts hold"
+    "spike:hold": "tsx spike/ws-routing.ts hold",
+    "test:e2e": "vitest run --dir e2e"
   },
   "dependencies": {
     "@arena/config": "workspace:*",

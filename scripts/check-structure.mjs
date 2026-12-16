@@ -1,18 +1,17 @@
 #!/usr/bin/env node
-// Verifies the repository matches the SRS §6 layout (PLT-01, R80-01-00).
+// Verifies the backend repository layout (SRS §6 minus the frontend, which lives in
+// Broswer_Game_Frontend) (PLT-01, R80-01-00).
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 
 const dirs = [
-  "apps/web",
   "apps/game-server",
   "apps/game-server/scripts",
   "apps/bots",
   "packages/game-core",
   "packages/bot-brain",
-  "packages/game-client",
   "packages/protocol",
   "packages/db",
   "packages/config",

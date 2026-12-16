@@ -129,28 +129,27 @@ jobs:
 
       - name: Build
         run: pnpm build
-        env:
-          NEXT_PUBLIC_GAME_SERVER_URL: ws://localhost:2567
 
       - name: Placeholder migration
         run: pnpm db:migrate
 
-      - name: Install Playwright browser
-        run: pnpm --filter @arena/web exec playwright install --with-deps chromium
+      - name: Start the game server
+        run: |
+          nohup pnpm --filter @arena/game-server start > game-server.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://localhost:2567/healthz > /dev/null && { echo "Game server is up."; exit 0; }
+            sleep 1
+          done
+          echo "Game server did not become healthy within 60 s."
+          cat game-server.log
+          exit 1
 
-      # Playwright starts the game server (:2567) and `next start` (:3000) itself.
       - name: Run end-to-end tests
         run: pnpm e2e
-        env:
-          E2E_START_SERVERS: "1"
 
-      - name: Upload Playwright report
+      - name: Game server log (on failure)
         if: failure()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: playwright-report
-          path: apps/web/playwright-report
-          retention-days: 7
+        run: cat game-server.log || true
 
       - name: Stop services
         if: always()

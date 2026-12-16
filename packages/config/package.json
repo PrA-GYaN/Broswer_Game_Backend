@@ -11,10 +11,13 @@
     "./eslint": "./eslint/base.js",
     "./eslint/game-core": "./eslint/game-core.js",
     "./tsconfig/base.json": "./tsconfig/base.json",
-    "./tsconfig/node.json": "./tsconfig/node.json",
-    "./tsconfig/nextjs.json": "./tsconfig/nextjs.json"
+    "./tsconfig/node.json": "./tsconfig/node.json"
   },
-  "files": ["dist", "eslint", "tsconfig"],
+  "files": [
+    "dist",
+    "eslint",
+    "tsconfig"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "lint": "eslint .",

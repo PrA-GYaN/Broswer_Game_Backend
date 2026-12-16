@@ -44,33 +44,6 @@ export const gameServerEnvSchema = z.object({
 });
 export type GameServerEnv = z.infer<typeof gameServerEnvSchema>;
 
-/** apps/web server side (SRS §16). Auth/token variables become required in later sprints. */
-export const webServerEnvSchema = z.object({
-  NODE_ENV: nodeEnv,
-  DATABASE_URL: optionalString(),
-  REDIS_URL: optionalString(),
-  BETTER_AUTH_SECRET: optionalString(),
-  GOOGLE_CLIENT_ID: optionalString(),
-  GOOGLE_CLIENT_SECRET: optionalString(),
-  GITHUB_CLIENT_ID: optionalString(),
-  GITHUB_CLIENT_SECRET: optionalString(),
-  GAME_TOKEN_PRIVATE_KEY: optionalString(),
-  GAME_TOKEN_KID: optionalString(),
-  SENTRY_DSN: optionalString(),
-});
-export type WebServerEnv = z.infer<typeof webServerEnvSchema>;
-
-/**
- * Variables a deployed web build cannot work without. Checked at build time on
- * Vercel (VERCEL_ENV set) or when REQUIRE_DEPLOY_ENV=1, so a missing secret
- * fails the deployment instead of shipping a broken site (R85-03).
- */
-export const webDeployEnvSchema = z.object({
-  NEXT_PUBLIC_GAME_SERVER_URL: requiredUrl(["wss:"]),
-  NEXT_PUBLIC_POSTHOG_KEY: optionalString(),
-});
-export type WebDeployEnv = z.infer<typeof webDeployEnvSchema>;
-
 export class EnvValidationError extends Error {
   readonly problems: ReadonlyArray<{ variable: string; message: string }>;
 
