@@ -1,7 +1,7 @@
 {
   "name": "@pragyan0000/arena-game-core",
-  "version": "0.1.0",
-  "description": "Project Arena game rules: the pure, deterministic simulation shared by the game server and the browser client.",
+  "version": "0.2.0",
+  "description": "Project Arena game rules: the pure, deterministic simulation (movement, collisions, seeded RNG) shared by the game server and the browser client.",
   "license": "UNLICENSED",
   "repository": {
     "type": "git",
@@ -25,12 +25,13 @@
     "build": "tsc -p tsconfig.build.json",
     "lint": "eslint .",
     "type-check": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run --dir __tests__ --exclude '**/*.db.test.ts'",
+    "test": "vitest run --dir __tests__ --coverage",
     "test:determinism": "vitest run __tests__/determinism.test.ts"
   },
   "devDependencies": {
     "@arena/config": "workspace:*",
     "@types/node": "26.6.12",
+    "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.17.0",
     "typescript": "6.0.3",
     "vitest": "5.1.2"

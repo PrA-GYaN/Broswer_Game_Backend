@@ -49,6 +49,7 @@
         "GOOGLE_CLIENT_*",
         "GITHUB_CLIENT_*",
         "SENTRY_*",
+        "LOG_LEVEL",
         "FLY_*"
       ]
     },
@@ -69,6 +70,7 @@
         "GOOGLE_CLIENT_*",
         "GITHUB_CLIENT_*",
         "SENTRY_*",
+        "LOG_LEVEL",
         "FLY_*"
       ]
     },

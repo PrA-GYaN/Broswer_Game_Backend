@@ -8,10 +8,12 @@ import { Server, matchMaker } from "@colyseus/core";
 import { RedisDriver } from "@colyseus/redis-driver";
 import { RedisPresence } from "@colyseus/redis-presence";
 import { WebSocketTransport } from "@colyseus/ws-transport";
-import { HELLO_ROOM, PROTOCOL_VERSION } from "@pragyan0000/arena-protocol";
+import { ARENA_ROOM, HELLO_ROOM, PROTOCOL_VERSION } from "@pragyan0000/arena-protocol";
 import type { GameServerEnv } from "@arena/config/env";
 import * as Sentry from "@sentry/node";
 import { PROCESS_MACHINE_KEY, createFlyReplayHandler } from "./fly-routing.js";
+import { rootLogger } from "./logger.js";
+import { ArenaMatchRoom } from "./rooms/ArenaMatchRoom.js";
 import { HelloRoom } from "./rooms/HelloRoom.js";
 import { releaseFrom } from "./sentry.js";
 import { registerSpikeRoutes } from "./spike.js";
@@ -20,6 +22,16 @@ export interface GameServerHandle {
   server: Server;
   presence: RedisPresence;
   state: { draining: boolean };
+}
+
+/**
+ * Registers the rooms. Public arena matchmaking (S1-T13, SRS §8.3): clients
+ * call joinOrCreate("arena", { mode, protocolVersion }); filterBy(["mode"])
+ * puts clients with the same mode in the same room and keeps modes apart.
+ */
+export function defineRooms(server: Server): void {
+  server.define(HELLO_ROOM, HelloRoom);
+  server.define(ARENA_ROOM, ArenaMatchRoom).filterBy(["mode"]);
 }
 
 export function createGameServer(env: GameServerEnv): GameServerHandle {
@@ -35,7 +47,7 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
         return id ?? undefined;
       },
     },
-    (msg) => console.log(`[game-server] ${msg}`),
+    (msg) => rootLogger().info({ component: "fly-routing" }, msg),
   );
 
   const server = new Server({
@@ -86,7 +98,7 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
     },
   });
 
-  server.define(HELLO_ROOM, HelloRoom);
+  defineRooms(server);
 
   server.onShutdown(async () => {
     state.draining = true;

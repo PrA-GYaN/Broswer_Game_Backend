@@ -1,8 +1,11 @@
 {
-  "extends": "@arena/config/tsconfig/node.json",
+  "extends": "@arena/config/tsconfig/base.json",
   "compilerOptions": {
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "dist",
+    // No Node or DOM type definitions: game-core runs in both places and may
+    // use neither (S1-T01). lib stays ES2023 from the base config.
+    "types": []
   },
   "include": [
     "src"

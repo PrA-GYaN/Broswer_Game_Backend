@@ -38,6 +38,8 @@ export const gameServerEnvSchema = z.object({
   SENTRY_DSN: optionalUrl(["https:", "http:"]),
   /** Release that Sentry events are tagged with. Defaults to RENDER_GIT_COMMIT. */
   SENTRY_RELEASE: optionalString(),
+  /** Minimum level of the structured logs (OBS-01). Defaults to info. */
+  LOG_LEVEL: optionalString().pipe(z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).optional()),
   /** Mirror of fly.toml `kill_timeout`, so the process knows its drain budget (R85-04). */
   KILL_TIMEOUT_S: optionalString(),
   // Injected by Render at runtime: the git SHA of the running deploy.

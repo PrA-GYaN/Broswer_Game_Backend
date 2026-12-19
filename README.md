@@ -4,7 +4,7 @@ The server side of Project Arena, a real-time multiplayer browser arena game: th
 
 The website and browser game client live in the frontend repository, [Broswer_Game_Frontend](https://github.com/PrA-GYaN/Broswer_Game_Frontend).
 
-**Status:** Sprint 0 (M0): foundations and the hosting spike.
+**Status:** Sprint 1 (M1): the shared deterministic simulation and the authoritative arena room.
 
 > **Hosting note:** the game server was originally planned for Fly.io. It is hosted on Render's free plan until real users arrive, and then moves to Fly.io. Until then, production runs a single instance and deploys can cut a running match short (see Deployment).
 
@@ -36,8 +36,8 @@ If a required variable is missing, the server exits and names it:
 | Command | What it does |
 |---|---|
 | `pnpm lint` / `pnpm type-check` | ESLint and `tsc` across every package |
-| `pnpm test` | Unit tests (includes the determinism test) |
-| `pnpm test:integration` | Colyseus room tests (`@colyseus/testing`) |
+| `pnpm test` | Unit tests (includes the determinism test; `game-core` also checks 100 % coverage of movement and collisions) |
+| `pnpm test:integration` | Colyseus room tests (`@colyseus/testing`): tick and patch rates, server authority, version check, matchmaking, logs, Sentry |
 | `pnpm test:determinism` | Determinism test only |
 | `pnpm test:db` | Database harness with Testcontainers (needs Docker) |
 | `pnpm e2e` | End-to-end tests against the running stack (Docker Compose services plus the game server on :2567) |
@@ -46,6 +46,23 @@ If a required variable is missing, the server exits and names it:
 | `pnpm check:structure` | Check the repository layout (SRS §6, backend part) |
 | `pnpm check:render-config` | Validate the game-server service in `render.yaml` |
 | `pnpm check:services` | Check that the production Postgres and Redis in `.env.production` answer (connect, pub/sub) |
+
+## Arena room (Sprint 1)
+
+- **Joining:** `client.joinOrCreate("arena", arenaJoinOptions(CORE_MODE))` with `@pragyan0000/arena-protocol`. Rooms are grouped by `mode` (`filterBy(["mode"])`), with at most 8 players each. The single Core mode is `ffa`.
+- **Version check:** the join options carry `protocolVersion`. A client built against another `PROTOCOL_VERSION` is refused with code `426` and a message asking the player to refresh; no room is created or joined.
+- **Authority:** the room runs `game-core`'s `step` once per 33.3 ms tick (30 Hz) and sends the `ArenaState` schema at 20 Hz; `serverTick` changes every tick, so every patch carries it. Clients only send `input` messages (`InputMsg`, a strict Zod schema). An invalid message disconnects the client, and no message can set a position. Inputs that arrive faster than the tick rate wait in a queue of 10 and are applied one per tick, in `seq` order.
+- **Determinism:** `game-core` is pure. ESLint (`@arena/config/eslint/game-core`) fails on `Math.random`, `Date`, `performance`, Node modules and globals, DOM globals and dynamic `import()` in `packages/game-core/src`, and its build has no Node or DOM types. `pnpm test:determinism` replays a scripted match and compares its state hash with one recorded from earlier runs.
+- **Logs:** one JSON line per event (Pino), tagged with `service` and `release` (the git SHA). Room lines carry `roomId` and `matchId`, player lines `sessionId` and `userId`; `matchId` and `userId` are `null` until match records (S4) and game tokens (S5). Set `LOG_LEVEL` to change the level (default `info`).
+
+### Releasing `protocol` and `game-core`
+
+Bump the version in the package's `package.json` on `main`, then push a tag; `release.yml` publishes it to npm:
+
+```bash
+git tag arena-protocol-v0.2.0 && git push origin arena-protocol-v0.2.0
+git tag arena-game-core-v0.2.0 && git push origin arena-game-core-v0.2.0
+```
 
 ## Repository layout (SRS §6, backend part)
 
@@ -71,4 +88,4 @@ render.yaml  game-server hosting (Render Blueprint)
 
 ## Main versions
 
-Node 26.15 · pnpm 12.29 · Turborepo 2.11 · TypeScript 6.0 · Colyseus 0.18 · Zod 4.6 · Vitest 5.1 · Testcontainers 12.2 · PostgreSQL 17.7 · Redis 7.4
+Node 26.15 · pnpm 12.29 · Turborepo 2.11 · TypeScript 6.0 · Colyseus 0.18 · Zod 4.6 · Pino 10.4 · Vitest 5.1 · Testcontainers 12.2 · PostgreSQL 17.7 · Redis 7.4

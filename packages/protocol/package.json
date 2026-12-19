@@ -1,7 +1,7 @@
 {
   "name": "@pragyan0000/arena-protocol",
-  "version": "0.1.0",
-  "description": "Project Arena message formats: message types, Zod schemas and the protocol version, shared by the game server and the browser client.",
+  "version": "0.2.0",
+  "description": "Project Arena message formats: InputMsg and join options (Zod), the Colyseus arena state schema and the protocol version, shared by the game server and the browser client.",
   "license": "UNLICENSED",
   "repository": {
     "type": "git",
@@ -32,9 +32,13 @@
   },
   "devDependencies": {
     "@arena/config": "workspace:*",
+    "@colyseus/schema": "5.0.53",
     "@types/node": "26.6.12",
     "eslint": "10.17.0",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
+  },
+  "peerDependencies": {
+    "@colyseus/schema": "^5.0.53"
   }
 }
