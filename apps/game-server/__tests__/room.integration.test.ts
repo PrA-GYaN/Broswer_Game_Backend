@@ -8,6 +8,7 @@ import { boot, type ColyseusTestServer } from "@colyseus/testing";
 import { HELLO_ROOM } from "@pragyan0000/arena-protocol";
 import * as Sentry from "@sentry/node";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createLogger, setRootLogger } from "../src/logger.js";
 import { ArenaRoom } from "../src/rooms/ArenaRoom.js";
 import { HelloRoom } from "../src/rooms/HelloRoom.js";
 
@@ -22,10 +23,13 @@ class BrokenRoom extends ArenaRoom {
 
 // Events are kept here instead of being sent anywhere.
 const sentryEvents: Sentry.ErrorEvent[] = [];
+// Structured log lines, captured instead of written to stdout.
+const logs: Array<Record<string, unknown>> = [];
 
 let colyseus: ColyseusTestServer;
 
 beforeAll(async () => {
+  setRootLogger(createLogger({}, { write: (line: string) => void logs.push(JSON.parse(line)) }));
   const server = new Server({ greet: false });
   server.define(HELLO_ROOM, HelloRoom);
   server.define("broken", BrokenRoom);
@@ -61,7 +65,6 @@ describe("ArenaRoom error reporting (OBS-02)", () => {
   it("reports a message handler error to Sentry, tagged with the room, and keeps the room running", async () => {
     const room = await colyseus.createRoom("broken", {});
     const client = await colyseus.connectTo(room);
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     client.send("explode");
 
@@ -70,5 +73,16 @@ describe("ArenaRoom error reporting (OBS-02)", () => {
     expect(event?.tags).toMatchObject({ roomName: "broken", roomId: room.roomId, roomMethod: "onMessage" });
     expect(event?.exception?.values?.[0]).toMatchObject({ type: "OnMessageException", value: "room handler failed" });
     expect(room.clients.length).toBe(1);
+    // The error is also logged as one structured line tagged with the room (OBS-01).
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        roomName: "broken",
+        roomId: room.roomId,
+        matchId: null,
+        roomMethod: "onMessage",
+        err: expect.objectContaining({ message: "room handler failed" }),
+      }),
+    );
   });
 });

@@ -1,10 +1,53 @@
 /**
- * protocol: message types, Zod schemas, protocol version (SRS §6).
- * Sprint 0 skeleton. Real input/state schemas arrive in Sprint 1.
+ * protocol: the contract between the game server and the browser client
+ * (SRS §6, S1-T08): message types, Zod schemas, the Colyseus state schema and
+ * PROTOCOL_VERSION.
  */
 import { z } from "zod";
+import type { ArenaJoinOptions, GameMode } from "./arenaJoin.js";
+import { CORE_MODE } from "./arenaJoin.js";
 
-export const PROTOCOL_VERSION = 0;
+/**
+ * Version of the client-server message formats, and the single source of
+ * truth for the version check at join (S1-T10). Bump it whenever a message,
+ * the join options or the state schema changes in a way an older client
+ * can't handle.
+ *
+ * 0: Sprint 0 hello room.
+ * 1: Sprint 1 arena room (InputMsg, ArenaState, arena join options).
+ */
+export const PROTOCOL_VERSION = 1;
+
+/** Join options for this client's protocol version. */
+export function arenaJoinOptions(mode: GameMode = CORE_MODE): ArenaJoinOptions {
+  return { protocolVersion: PROTOCOL_VERSION, mode };
+}
+
+/** The refresh instruction a client with another PROTOCOL_VERSION receives. */
+export function protocolMismatchMessage(clientVersion: unknown): string {
+  // Only a number is echoed back: the value comes from the client.
+  const client = typeof clientVersion === "number" && Number.isFinite(clientVersion) ? `protocol ${clientVersion}` : "no protocol version";
+  return `This game client is out of date (${client}, server ${PROTOCOL_VERSION}). Please refresh the page to load the latest version.`;
+}
+
+export {
+  ARENA_ROOM,
+  CORE_MODE,
+  PROTOCOL_MISMATCH_CODE,
+  arenaJoinOptionsSchema,
+  gameModeSchema,
+  type ArenaJoinOptions,
+  type GameMode,
+} from "./arenaJoin.js";
+export { ALL_ACTIONS, Action, INPUT_MESSAGE, UINT32_MAX, inputMsgSchema, type InputMsg } from "./inputMsg.js";
+export {
+  ArenaState,
+  PlayerState,
+  arenaStateSchema,
+  playerStateSchema,
+  type ArenaStateSnapshot,
+  type PlayerStateSnapshot,
+} from "./arenaState.js";
 
 /** Name of the hello-world room registered by the Sprint 0 game server. */
 export const HELLO_ROOM = "hello";

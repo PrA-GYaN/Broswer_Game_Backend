@@ -43,6 +43,20 @@ describe("SENTRY_DSN", () => {
   });
 });
 
+describe("LOG_LEVEL", () => {
+  const base = { REDIS_URL: "redis://localhost:6379", DATABASE_URL: "postgres://arena@localhost/arena" };
+
+  it("is optional, and an empty value counts as unset", () => {
+    expect(parseEnv(gameServerEnvSchema, "game-server", base).LOG_LEVEL).toBeUndefined();
+    expect(parseEnv(gameServerEnvSchema, "game-server", { ...base, LOG_LEVEL: "" }).LOG_LEVEL).toBeUndefined();
+  });
+
+  it("accepts a Pino level and rejects anything else", () => {
+    expect(parseEnv(gameServerEnvSchema, "game-server", { ...base, LOG_LEVEL: "debug" }).LOG_LEVEL).toBe("debug");
+    expect(() => parseEnv(gameServerEnvSchema, "game-server", { ...base, LOG_LEVEL: "verbose" })).toThrow(/LOG_LEVEL/);
+  });
+});
+
 describe("resolveDrainBudget (R85-04)", () => {
   it("accepts 210-300 s without warning", () => {
     expect(resolveDrainBudget("240")).toEqual({ seconds: 240 });

@@ -69,7 +69,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+      # Exact determinism is only guaranteed on the server's Node version (S1-T07),
+      # so the test must run on the version the game-server image uses.
+      - name: Check .nvmrc matches the game-server image's Node version
+        run: |
+          want="$(sed 's/^v//' .nvmrc)"
+          bad="$(grep -E '^FROM node:' apps/game-server/Dockerfile | grep -v "^FROM node:${want}-" || true)"
+          if [ -n "$bad" ]; then
+            echo "::error file=apps/game-server/Dockerfile::The image's Node version differs from .nvmrc (${want}): ${bad}"
+            exit 1
+          fi
       - uses: ./.github/actions/setup
+      - run: node --version
       - run: pnpm test:determinism
 
   database:

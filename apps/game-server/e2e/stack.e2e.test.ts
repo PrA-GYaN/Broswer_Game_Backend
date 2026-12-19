@@ -7,7 +7,16 @@
  * Start the stack first (CI does this), then run `pnpm e2e`.
  */
 import { Client } from "@colyseus/sdk";
-import { HELLO_ROOM } from "@pragyan0000/arena-protocol";
+import {
+  ARENA_ROOM,
+  CORE_MODE,
+  HELLO_ROOM,
+  INPUT_MESSAGE,
+  PROTOCOL_MISMATCH_CODE,
+  PROTOCOL_VERSION,
+  arenaJoinOptions,
+  arenaStateSchema,
+} from "@pragyan0000/arena-protocol";
 import { describe, expect, it } from "vitest";
 
 const GAME_SERVER_WS = process.env.E2E_GAME_SERVER_URL ?? "ws://localhost:2567";
@@ -30,5 +39,47 @@ describe("game server stack", () => {
     } finally {
       await room.leave();
     }
+  });
+
+  it("reports the protocol version it speaks", async () => {
+    const res = await fetch(`${GAME_SERVER_HTTP}/healthz`);
+    expect(await res.json()).toMatchObject({ protocolVersion: PROTOCOL_VERSION });
+  });
+});
+
+describe("arena room through RedisPresence + RedisDriver (S1)", () => {
+  it("puts two clients with the same mode in one room, moves a player by input, and syncs serverTick", { timeout: 15_000 }, async () => {
+    // A mode of its own, so rooms left by other runs can't interfere.
+    const mode = `e2e-${Date.now().toString(36)}`;
+    const a = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
+    const b = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
+    const other = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(CORE_MODE));
+    try {
+      expect(b.roomId).toBe(a.roomId);
+      expect(other.roomId).not.toBe(a.roomId);
+
+      const serverTick = () => (a.state as { serverTick?: number } | undefined)?.serverTick ?? -1;
+      await expect.poll(serverTick).toBeGreaterThanOrEqual(0);
+      const tick0 = serverTick();
+      // Both clients see both players, and serverTick keeps advancing.
+      await expect.poll(() => Object.keys(arenaStateSchema.parse(b.state.toJSON()).players).length).toBe(2);
+      await expect.poll(serverTick).toBeGreaterThan(tick0 + 10);
+
+      const me = () => arenaStateSchema.parse(b.state.toJSON()).players[a.sessionId]!;
+      const x0 = me().x;
+      const dir = x0 < 800 ? 1 : -1;
+      a.send(INPUT_MESSAGE, { seq: 1, move: { x: dir, y: 0 }, aim: 0, actions: 0, viewTick: 0 });
+      // The other client sees the move made by the server.
+      await expect.poll(() => me().lastProcessedSeq).toBe(1);
+      expect(me().x).not.toBe(x0);
+    } finally {
+      await Promise.all([a.leave(), b.leave(), other.leave()]);
+    }
+  });
+
+  it("tells a client with another PROTOCOL_VERSION to refresh", async () => {
+    await expect(
+      new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, { ...arenaJoinOptions(), protocolVersion: PROTOCOL_VERSION + 1 }),
+    ).rejects.toMatchObject({ code: PROTOCOL_MISMATCH_CODE, message: expect.stringMatching(/refresh/) });
   });
 });
