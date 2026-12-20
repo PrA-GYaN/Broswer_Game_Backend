@@ -65,5 +65,17 @@ jobs:
       - name: Pack
         run: pnpm --filter ${{ steps.pkg.outputs.name }} pack --pack-destination "$RUNNER_TEMP/pkg"
 
+      # npm only tries the OIDC exchange against a configured registry; without
+      # registry-url the publish fell through to "ENEEDAUTH" even though the
+      # trusted publisher is linked on npmjs.com.
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm >= 11.5.1. --loglevel verbose prints the
+      # OIDC exchange, so a future auth failure says why.
       - name: Publish
-        run: npm publish "$RUNNER_TEMP"/pkg/*.tgz --access public
+        run: |
+          echo "npm $(npm --version) at $(command -v npm)"
+          npm publish "$RUNNER_TEMP"/pkg/*.tgz --access public --loglevel verbose
