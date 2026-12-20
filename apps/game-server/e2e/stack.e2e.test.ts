@@ -17,10 +17,21 @@ import {
   arenaJoinOptions,
   arenaStateSchema,
 } from "@pragyan0000/arena-protocol";
+import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 
 const GAME_SERVER_WS = process.env.E2E_GAME_SERVER_URL ?? "ws://localhost:2567";
 const GAME_SERVER_HTTP = GAME_SERVER_WS.replace(/^ws/, "http");
+
+/**
+ * Leaves a room without waiting forever for the close handshake. Through
+ * Render's proxy the server removes the player at once, but the client's
+ * leave() promise never settles (the closing frame doesn't come back), so the
+ * tests don't block on it.
+ */
+async function leave(...rooms: Array<{ leave(): Promise<unknown> }>): Promise<void> {
+  await Promise.race([Promise.all(rooms.map((r) => r.leave().catch(() => undefined))), sleep(2_000)]);
+}
 
 describe("game server stack", () => {
   it("is up with Redis connected", async () => {
@@ -37,7 +48,7 @@ describe("game server stack", () => {
       room.send("hello", { greeting: "e2e" });
       await expect(reply).resolves.toMatchObject({ reply: "hello, e2e" });
     } finally {
-      await room.leave();
+      await leave(room);
     }
   });
 
@@ -73,7 +84,7 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
       await expect.poll(() => me().lastProcessedSeq).toBe(1);
       expect(me().x).not.toBe(x0);
     } finally {
-      await Promise.all([a.leave(), b.leave(), other.leave()]);
+      await leave(a, b, other);
     }
   });
 
