@@ -33,6 +33,6 @@
     "@types/pg": "8.23.1",
     "@testcontainers/postgresql": "12.2.2",
     "@testcontainers/redis": "12.2.2",
-    "ioredis": "5.11.1"
+    "ioredis": "6.2.0"
   }
 }
