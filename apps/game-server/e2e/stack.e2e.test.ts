@@ -142,13 +142,14 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
       expect(last.scores[a.sessionId]).toMatchObject({ eliminations: 1, placement: 1 });
       expect(last.scores[b.sessionId]).toMatchObject({ eliminations: 0, placement: 2 });
 
-      // Through Render's proxy the close may never reach the client, so ask the matchmaker too.
-      const gone = async () => {
-        while (await new Client(GAME_SERVER_WS).joinById(a.roomId, arenaJoinOptions(mode)).then(() => true, (e: Error) => !/not found/.test(e.message))) await sleep(500);
-      };
-      await Promise.race([closed, gone()]);
-      expect(performance.now() - endedAt).toBeGreaterThan(9_000);
-      expect(performance.now() - endedAt).toBeLessThan(15_000);
+      // The results stay for 10 s. Then the room stops, and with it the ticks a client sees.
+      let lastTickAt = endedAt;
+      a.onStateChange(() => void (lastTickAt = performance.now()));
+      await expect.poll(() => performance.now() - lastTickAt, { timeout: 20_000 }).toBeGreaterThan(2_000);
+      expect(lastTickAt - endedAt).toBeGreaterThan(9_000);
+      expect(lastTickAt - endedAt).toBeLessThan(13_000);
+      // A normal leave for both, not a lost connection. Render's proxy takes up to 30 s to close it.
+      expect(await closed).toEqual([4000, 4000]);
       expect(phases.slice(0, 4)).toEqual(["waiting", "countdown", "playing", "ended"]);
     } finally {
       await leave(a, b);

@@ -68,6 +68,20 @@ describe("a full round over real sockets (R80-09-00)", () => {
   });
 });
 
+describe("the end of the results (R30-20-00)", () => {
+  it("is a normal leave for clients behind a proxy that swallows the close code", async () => {
+    const [a, b] = [await join(), await join()];
+    await untilPhase(a, "playing");
+    // As behind Render's proxy: no closing frame arrives, and later the connection is just gone.
+    const { ref } = roomOf(a).clients.get(a.sessionId)!;
+    const socket = ref as unknown as { close(): void; terminate(): void };
+    socket.close = () => void setTimeout(() => socket.terminate(), 100);
+    await b.leave();
+    // Without the leave message this is 1006, and the SDK tries to reconnect.
+    await expect(closed(a)).resolves.toBe(CloseCode.CONSENTED);
+  });
+});
+
 describe("the lock (R80-06-00)", () => {
   it("8 players start the countdown at once, and a ninth gets another room (R85-03)", async () => {
     const clients = [];
