@@ -5,7 +5,9 @@ import {
   ArenaState,
   CORE_MODE,
   PROTOCOL_VERSION,
+  PickupState,
   PlayerState,
+  ScoreState,
   UINT32_MAX,
   arenaJoinOptions,
   arenaJoinOptionsSchema,
@@ -18,6 +20,7 @@ import {
   type InputMsg,
 } from "../src/index.js";
 
+const MATCH_ID = "01980a3c-5e1f-7a2b-8c3d-4e5f60718293";
 const valid: InputMsg = { seq: 1, move: { x: 1, y: -1 }, aim: 0.5, actions: Action.FIRE | Action.SHIELD, viewTick: 10 };
 const accepts = (msg: unknown) => inputMsgSchema.safeParse(msg).success;
 
@@ -121,7 +124,7 @@ describe("ping and pong (S2-T06)", () => {
 
 describe("arena join options (S1-T10, S1-T13)", () => {
   it("carries this client's PROTOCOL_VERSION and the mode", () => {
-    expect(PROTOCOL_VERSION).toBe(3);
+    expect(PROTOCOL_VERSION).toBe(4);
     expect(arenaJoinOptions()).toEqual({ protocolVersion: PROTOCOL_VERSION, mode: CORE_MODE });
     expect(arenaJoinOptions("duel")).toEqual({ protocolVersion: PROTOCOL_VERSION, mode: "duel" });
     expect(arenaJoinOptionsSchema.safeParse(arenaJoinOptions()).success).toBe(true);
@@ -139,9 +142,9 @@ describe("arena join options (S1-T10, S1-T13)", () => {
   });
 
   it("tells an outdated client to refresh", () => {
-    expect(protocolMismatchMessage(0)).toMatch(/protocol 0, server 3.*refresh the page/);
+    expect(protocolMismatchMessage(0)).toMatch(/protocol 0, server 4.*refresh the page/);
     // Anything but a number is not echoed back.
-    expect(protocolMismatchMessage("x".repeat(10_000))).toMatch(/^This game client is out of date \(no protocol version, server 3\)/);
+    expect(protocolMismatchMessage("x".repeat(10_000))).toMatch(/^This game client is out of date \(no protocol version, server 4\)/);
     expect(protocolMismatchMessage(undefined)).toMatch(/no protocol version/);
   });
 });
@@ -159,9 +162,19 @@ describe("arena state (S1-T08)", () => {
     dashY: -Math.SQRT1_2,
   };
 
+  const beforeMatch = {
+    phase: "waiting",
+    phaseEndsAt: 0,
+    matchId: "",
+    mapId: "",
+    zone: { x: 0, y: 0, radius: 0, nextRadius: 0, shrinksAt: 0 },
+    pickups: {},
+    scores: {},
+  };
+
   it("starts empty at tick 0 and matches the strict Zod schema", () => {
     const state = new ArenaState();
-    expect(state.toJSON()).toEqual({ serverTick: 0, mode: "", players: {} });
+    expect(state.toJSON()).toEqual({ serverTick: 0, mode: "", players: {}, ...beforeMatch });
     expect(arenaStateSchema.safeParse(state.toJSON()).success).toBe(true);
   });
 
@@ -181,7 +194,7 @@ describe("arena state (S1-T08)", () => {
   });
 
   it("rejects unknown fields and invalid values in a snapshot", () => {
-    const base = { serverTick: 1, mode: CORE_MODE, players: {} };
+    const base = { serverTick: 1, mode: CORE_MODE, players: {}, ...beforeMatch };
     const player = { x: 1, y: 1, vx: 0, vy: 0, aim: 0, lastProcessedSeq: 0, ...combat };
     expect(arenaStateSchema.safeParse({ ...base, extra: true }).success).toBe(false);
     expect(arenaStateSchema.safeParse({ ...base, serverTick: -1 }).success).toBe(false);
@@ -191,5 +204,43 @@ describe("arena state (S1-T08)", () => {
     }
     expect(arenaStateSchema.safeParse({ ...base, players: { a: { ...player, x: Number.NaN } } }).success).toBe(false);
     expect(arenaStateSchema.safeParse({ ...base, players: { a: player } }).success).toBe(true);
+  });
+  it("carries the phase, match, zone, pickups and scores (S4)", () => {
+    const state = new ArenaState();
+    Object.assign(state, { phase: "playing", phaseEndsAt: 5700, matchId: MATCH_ID, mapId: "arena-01" });
+    Object.assign(state.zone, { x: 800, y: 450, radius: 700, nextRadius: 520, shrinksAt: 2100 });
+    const pickup = new PickupState();
+    Object.assign(pickup, { kind: "cooldown_reset", x: 100.5, y: 200 });
+    state.pickups.set("7", pickup);
+    const score = new ScoreState();
+    Object.assign(score, { eliminations: 2, score: 245, placement: 1 });
+    state.scores.set("session-a", score);
+    expect(arenaStateSchema.parse(state.toJSON())).toEqual({
+      serverTick: 0,
+      mode: "",
+      players: {},
+      phase: "playing",
+      phaseEndsAt: 5700,
+      matchId: MATCH_ID,
+      mapId: "arena-01",
+      zone: { x: 800, y: 450, radius: 700, nextRadius: 520, shrinksAt: 2100 },
+      pickups: { "7": { kind: "cooldown_reset", x: 100.5, y: 200 } },
+      scores: { "session-a": { eliminations: 2, score: 245, placement: 1 } },
+    });
+  });
+
+  it.each([
+    ["an unknown phase", { phase: "paused" }],
+    ["a negative phase end", { phaseEndsAt: -1 }],
+    ["a match id that is not a UUIDv7", { matchId: "2f1c1f2e-5b0a-4a53-9f6e-0a4b8d3c1e2f" }],
+    ["a zone without a radius", { zone: { x: 0, y: 0, nextRadius: 0, shrinksAt: 0 } }],
+    ["a negative radius", { zone: { ...beforeMatch.zone, radius: -1 } }],
+    ["an unknown pickup kind", { pickups: { "1": { kind: "shield", x: 0, y: 0 } } }],
+    ["a fractional score", { scores: { a: { eliminations: 0, score: 0.5, placement: 0 } } }],
+    ["an extra score field", { scores: { a: { eliminations: 0, score: 0, placement: 0, rank: 1 } } }],
+  ])("rejects a snapshot with %s", (_case, change) => {
+    const base = { serverTick: 1, mode: CORE_MODE, players: {}, ...beforeMatch };
+    expect(arenaStateSchema.safeParse(base).success).toBe(true);
+    expect(arenaStateSchema.safeParse({ ...base, ...change }).success).toBe(false);
   });
 });

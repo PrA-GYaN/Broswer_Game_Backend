@@ -44,6 +44,8 @@ services:
         value: production
       - key: PORT
         value: "2567"
+      - key: REGION                # Recorded with every match. Keep it equal to `region` above.
+        value: singapore
       - key: KILL_TIMEOUT_S        # Render's shutdown delay: fixed at 30 s on the free plan.
         value: "30"
       - key: DATABASE_URL          # Supabase session pooler, port 5432.

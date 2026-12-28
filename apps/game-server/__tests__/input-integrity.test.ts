@@ -147,7 +147,7 @@ describe("RttTracker (S2-T06)", () => {
  * Returns the distance travelled and the inputs applied in each tick.
  */
 function play(ticks: number, perTick: (tick: number) => number) {
-  const room = SimulatedRoom.start();
+  const room = SimulatedRoom.practice();
   room.removeOnKick = false; // a kick would cut the run short (R90-01)
   const player = room.join("p");
   let seq = 0;
@@ -202,7 +202,7 @@ describe("speed-hack test (S2-T11, M2)", () => {
   });
 
   it("sent at that rate, the flood is kicked just after 2 s of overflow", () => {
-    const room = SimulatedRoom.start();
+    const room = SimulatedRoom.practice();
     const player = room.join("p");
     let seq = 0;
     let ticks = 0;
@@ -235,7 +235,7 @@ describe("processing inputs (S2-T02, S2-T05)", () => {
   });
 
   it("applies a burst in seq order, 2 per tick, and lastProcessedSeq follows the highest applied (R85-01)", () => {
-    const room = SimulatedRoom.start();
+    const room = SimulatedRoom.practice();
     const player = room.join("p");
     for (let i = 0; i < 20; i++) room.runTick(); // fill the bank
     for (const seq of [3, 4, 9, 10, 11]) player.send(input(seq)); // gaps are fine
@@ -248,7 +248,7 @@ describe("processing inputs (S2-T02, S2-T05)", () => {
   });
 
   it("spends no credit on stale inputs (R85-03)", () => {
-    const room = SimulatedRoom.start();
+    const room = SimulatedRoom.practice();
     const player = room.join("p");
     player.send(input(5));
     room.runTick();
@@ -264,7 +264,7 @@ describe("processing inputs (S2-T02, S2-T05)", () => {
   it("gives the same positions whatever order the players' messages arrived in (R40-05)", () => {
     const ids = ["a", "b", "c", "d", "e", "f"];
     const run = (order: string[]) => {
-      const room = SimulatedRoom.start();
+      const room = SimulatedRoom.practice();
       const players = new Map(ids.map((id) => [id, room.join(id)]));
       for (let i = 0; i < 6; i++) room.runTick();
       // Everyone runs to the centre and collides there, often 2 inputs per tick.
@@ -287,7 +287,7 @@ describe("processing inputs (S2-T02, S2-T05)", () => {
 
 describe("rejection counts (S2-T03, S2-T07)", () => {
   it("drops and counts inputs beyond the queue cap, without a kick for a short overflow", () => {
-    const room = SimulatedRoom.start();
+    const room = SimulatedRoom.practice();
     const player = room.join("p");
     const counts = countsDuring(() => {
       for (let seq = 1; seq <= INPUT_QUEUE_LIMIT + 5; seq++) player.send(input(seq));
@@ -299,7 +299,7 @@ describe("rejection counts (S2-T03, S2-T07)", () => {
   });
 
   it("counts budget once per tick in which inputs wait for a credit, and keeps those inputs", () => {
-    const room = SimulatedRoom.start();
+    const room = SimulatedRoom.practice();
     const player = room.join("p");
     const counts = countsDuring(() => {
       for (let seq = 1; seq <= 4; seq++) player.send(input(seq));

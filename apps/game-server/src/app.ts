@@ -9,11 +9,11 @@ import { RedisDriver } from "@colyseus/redis-driver";
 import { RedisPresence } from "@colyseus/redis-presence";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { ARENA_ROOM, HELLO_ROOM, MAX_MESSAGE_BYTES, PROTOCOL_VERSION } from "@pragyan0000/arena-protocol";
-import { DEFAULT_INTERP_DELAY_MS, type GameServerEnv } from "@arena/config/env";
+import { regionFrom, type GameServerEnv } from "@arena/config/env";
 import * as Sentry from "@sentry/node";
 import { PROCESS_MACHINE_KEY, createFlyReplayHandler } from "./fly-routing.js";
 import { rootLogger } from "./logger.js";
-import { ArenaMatchRoom } from "./rooms/ArenaMatchRoom.js";
+import { ArenaMatchRoom, DEFAULT_ROOM_SETTINGS, type ArenaRoomSettings } from "./rooms/ArenaMatchRoom.js";
 import { HelloRoom } from "./rooms/HelloRoom.js";
 import { releaseFrom } from "./sentry.js";
 import { registerSpikeRoutes } from "./spike.js";
@@ -30,9 +30,9 @@ export interface GameServerHandle {
  * puts clients with the same mode in the same room and keeps modes apart.
  * Options given here override the client's, so a client can't set them.
  */
-export function defineRooms(server: Server, interpDelayMs = DEFAULT_INTERP_DELAY_MS): void {
+export function defineRooms(server: Server, settings: ArenaRoomSettings = DEFAULT_ROOM_SETTINGS): void {
   server.define(HELLO_ROOM, HelloRoom);
-  server.define(ARENA_ROOM, ArenaMatchRoom, { interpDelayMs }).filterBy(["mode"]);
+  server.define(ARENA_ROOM, ArenaMatchRoom, settings).filterBy(["mode"]);
 }
 
 /**
@@ -79,7 +79,7 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
           redis,
           processId: matchMaker.processId,
           machineId: env.FLY_MACHINE_ID ?? null,
-          region: env.FLY_REGION ?? null,
+          region: regionFrom(env),
           protocolVersion: PROTOCOL_VERSION,
           release: releaseFrom(env) ?? null,
         });
@@ -108,7 +108,7 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
     },
   });
 
-  defineRooms(server, env.INTERP_DELAY);
+  defineRooms(server, { interpDelayMs: env.INTERP_DELAY, region: regionFrom(env), serverVersion: releaseFrom(env) ?? null });
 
   server.onShutdown(async () => {
     state.draining = true;

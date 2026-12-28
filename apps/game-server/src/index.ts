@@ -1,5 +1,5 @@
 /** Game server entry point (PLT-06, R55-02). Listens on PORT (default 2567). */
-import { gameServerEnvSchema, loadEnvOrExit, resolveDrainBudget } from "@arena/config/env";
+import { gameServerEnvSchema, loadEnvOrExit, regionFrom, resolveDrainBudget } from "@arena/config/env";
 import { createGameServer } from "./app.js";
 import { createLogger, setRootLogger } from "./logger.js";
 import { releaseFrom } from "./sentry.js";
@@ -23,7 +23,7 @@ log.info(
     presence: "redis",
     driver: "redis",
     machineId: env.FLY_MACHINE_ID ?? "local",
-    region: env.FLY_REGION ?? "local",
+    region: regionFrom(env),
     drainBudgetS: drain.seconds,
     interpDelayMs: env.INTERP_DELAY,
     sentry: env.SENTRY_DSN ? "on" : "off",

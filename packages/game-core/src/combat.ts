@@ -61,7 +61,12 @@ export function isShielded(player: Pick<PlayerState, "shieldUntil">, tick: numbe
  * is returned as is (the same object).
  */
 export function hurtPlayer(player: PlayerState, damage: number, tick: number): PlayerState {
-  if (!player.alive || isShielded(player, tick)) return player;
+  return isShielded(player, tick) ? player : loseHp(player, damage);
+}
+
+/** Takes HP from a player whatever their shield: the zone's damage. A dead player is returned as is. */
+export function loseHp(player: PlayerState, damage: number): PlayerState {
+  if (!player.alive) return player;
   const hp = Math.max(0, player.hp - damage);
   if (hp > 0) return { ...player, hp };
   return { ...player, hp, alive: false, vx: 0, vy: 0, dashTicksLeft: 0 };

@@ -11,6 +11,9 @@
  * The combat fields (S3) have the names and meaning of game-core's PlayerState,
  * so a client can rebuild that state and predict its own dash, shield and fire
  * rate from it. They only go from the server to clients.
+ *
+ * The match fields (S4) are the phase of the room, the safe zone, the pickups and
+ * the scores. Clients show them and never decide them.
  */
 import { schema, t, type SchemaType } from "@colyseus/schema";
 import { z } from "zod";
@@ -46,6 +49,60 @@ export const PlayerState = schema(
 );
 export type PlayerState = SchemaType<typeof PlayerState>;
 
+/** The safe zone: a circle. All 0 until the match starts. */
+export const ZoneState = schema(
+  {
+    x: t.float64().default(0),
+    y: t.float64().default(0),
+    /** A living player whose centre is further than this from (x, y) loses HP every tick. */
+    radius: t.float64().default(0),
+    /** The radius after the next shrink, and the serverTick it happens at. Both 0 when no shrink is left. */
+    nextRadius: t.float64().default(0),
+    shrinksAt: t.uint32().default(0),
+  },
+  "ZoneState",
+);
+export type ZoneState = SchemaType<typeof ZoneState>;
+
+/** Something to pick up by touching it. `health` restores HP, `cooldown_reset` makes every ability ready. */
+export const PICKUP_KINDS = ["health", "cooldown_reset"] as const;
+export type PickupKind = (typeof PICKUP_KINDS)[number];
+
+export const PickupState = schema(
+  {
+    kind: t.string<PickupKind>().default("health"),
+    /** Centre, in world units. */
+    x: t.float64().default(0),
+    y: t.float64().default(0),
+  },
+  "PickupState",
+);
+export type PickupState = SchemaType<typeof PickupState>;
+
+/** One participant's score, and their result once the match has ended. */
+export const ScoreState = schema(
+  {
+    eliminations: t.uint16().default(0),
+    /** So far while playing, final once the phase is `ended`. */
+    score: t.uint32().default(0),
+    /** 1 is the best, and equal players share a placement. 0 until the match has ended. */
+    placement: t.uint8().default(0),
+  },
+  "ScoreState",
+);
+export type ScoreState = SchemaType<typeof ScoreState>;
+
+/**
+ * The life of a room (SRS §8.1), in this order. The one step back is from
+ * `countdown` to `waiting`, when fewer than 2 players are left. Clients never see
+ * `filling` (until bots arrive) or `disposed`, which passes as they are disconnected.
+ *
+ * Players can only move and act while `playing`. In every other phase inputs are
+ * acknowledged (lastProcessedSeq) but do nothing, so don't predict them.
+ */
+export const MATCH_PHASES = ["waiting", "filling", "countdown", "playing", "ended", "disposed"] as const;
+export type MatchPhase = (typeof MATCH_PHASES)[number];
+
 export const ArenaState = schema(
   {
     /** Simulation tick this state belongs to. +1 every 33.3 ms; every patch carries it. */
@@ -53,6 +110,21 @@ export const ArenaState = schema(
     mode: t.string().default(""),
     /** Players by session id. */
     players: t.map(PlayerState),
+    phase: t.string<MatchPhase>().default("waiting"),
+    /**
+     * The serverTick at which the phase ends, so the time left is
+     * max(0, phaseEndsAt - serverTick) ticks. A match can end sooner, and
+     * `waiting` lasts longer while there are fewer than 2 players.
+     */
+    phaseEndsAt: t.uint32().default(0),
+    /** UUIDv7 of the match. Empty until it starts, and the same from then on. */
+    matchId: t.string().default(""),
+    mapId: t.string().default(""),
+    zone: t.ref(ZoneState),
+    /** Pickups on the map, by an id that is unique within the match. */
+    pickups: t.map(PickupState),
+    /** Everyone who was there when the match started, by session id. They stay here after they leave. */
+    scores: t.map(ScoreState),
   },
   "ArenaState",
 );
@@ -80,9 +152,36 @@ export const playerStateSchema = z.strictObject({
 });
 export type PlayerStateSnapshot = z.infer<typeof playerStateSchema>;
 
+export const zoneStateSchema = z.strictObject({
+  x: finite(),
+  y: finite(),
+  radius: finite().min(0),
+  nextRadius: finite().min(0),
+  shrinksAt: uint(UINT32_MAX),
+});
+
+export const pickupStateSchema = z.strictObject({
+  kind: z.enum(PICKUP_KINDS),
+  x: finite(),
+  y: finite(),
+});
+
+export const scoreStateSchema = z.strictObject({
+  eliminations: uint(0xffff),
+  score: uint(UINT32_MAX),
+  placement: uint(0xff),
+});
+
 export const arenaStateSchema = z.strictObject({
   serverTick: uint(UINT32_MAX),
   mode: z.string(),
   players: z.record(z.string(), playerStateSchema),
+  phase: z.enum(MATCH_PHASES),
+  phaseEndsAt: uint(UINT32_MAX),
+  matchId: z.union([z.literal(""), z.uuidv7()]),
+  mapId: z.string(),
+  zone: zoneStateSchema,
+  pickups: z.record(z.string(), pickupStateSchema),
+  scores: z.record(z.string(), scoreStateSchema),
 });
 export type ArenaStateSnapshot = z.infer<typeof arenaStateSchema>;
