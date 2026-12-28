@@ -18,7 +18,7 @@ export interface PlayerInput {
   readonly move: MoveVector;
   /** Aim angle in radians, in [-π, π]. */
   readonly aim: number;
-  /** Ability bitmask (FIRE=1, DASH=2, SHIELD=4). Unused until abilities arrive (S3). */
+  /** Ability bitmask: ACTION_FIRE, ACTION_DASH, ACTION_SHIELD. Other bits are ignored. */
   readonly actions: number;
 }
 
@@ -30,6 +30,37 @@ export interface PlayerState {
   readonly vx: number;
   readonly vy: number;
   readonly aim: number;
+  /** From MAX_HP down to 0. */
+  readonly hp: number;
+  /** False once HP has reached 0. A dead player can't move or act, but is still in the way. */
+  readonly alive: boolean;
+  /** First tick at which the next shot, dash and shield are accepted. */
+  readonly fireReadyAt: number;
+  readonly dashReadyAt: number;
+  readonly shieldReadyAt: number;
+  /** The shield blocks damage on every tick before this one (see isShielded). */
+  readonly shieldUntil: number;
+  /** Inputs left in the current dash, and its direction (a unit vector). 0 when not dashing. */
+  readonly dashTicksLeft: number;
+  readonly dashX: number;
+  readonly dashY: number;
+}
+
+/** What became of the actions in one input: three bitmasks that never overlap. */
+export interface ActionResult {
+  readonly accepted: number;
+  /** Refused because the fire interval or a cooldown was still running. */
+  readonly onCooldown: number;
+  /** Refused because the player is dead. */
+  readonly whileDead: number;
+}
+
+/** A circle a shot can hit: a player's position, now or at an earlier tick. */
+export interface Hitbox {
+  readonly id: PlayerId;
+  readonly x: number;
+  readonly y: number;
+  readonly radius: number;
 }
 
 export interface GameState {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ARENA_HEIGHT, ARENA_WIDTH, PLAYER_RADIUS, resolveCollisions, type PlayerState } from "../src/index.js";
+import { ARENA_HEIGHT, ARENA_WIDTH, PLAYER_RADIUS, createPlayer, resolveCollisions, type PlayerState } from "../src/index.js";
 
-const at = (id: string, x: number, y: number): PlayerState => Object.freeze({ id, x, y, vx: 0, vy: 0, aim: 0 });
+const at = (id: string, x: number, y: number): PlayerState => Object.freeze(createPlayer(id, x, y));
 
 const distance = (a: PlayerState, b: PlayerState) => Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2);
 
@@ -74,11 +74,11 @@ describe("resolveCollisions (S1-T05)", () => {
   });
 
   it("keeps velocity, aim and id, and does not mutate its input", () => {
-    const moving = Object.freeze({ id: "a", x: 100, y: 100, vx: 3, vy: -4, aim: 1 });
+    const moving = Object.freeze({ ...at("a", 100, 100), vx: 3, vy: -4, aim: 1 });
     const players = Object.freeze([moving, at("b", 105, 100)]);
     const [a] = resolveCollisions(players);
     expect(a).toMatchObject({ id: "a", vx: 3, vy: -4, aim: 1 });
-    expect(players[0]).toEqual({ id: "a", x: 100, y: 100, vx: 3, vy: -4, aim: 1 });
+    expect(players[0]).toEqual({ ...at("a", 100, 100), vx: 3, vy: -4, aim: 1 });
   });
 
   it("is deterministic: the same players always resolve to the same positions", () => {

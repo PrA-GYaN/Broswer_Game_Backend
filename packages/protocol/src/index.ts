@@ -15,8 +15,12 @@ import { CORE_MODE } from "./arenaJoin.js";
  *
  * 0: Sprint 0 hello room.
  * 1: Sprint 1 arena room (InputMsg, ArenaState, arena join options).
+ * 2: Sprint 2 ping/pong; the server applies up to 2 inputs per tick, limits
+ *    message size and rate, and holds a dropped player's slot.
+ * 3: Sprint 3 combat: the server acts on InputMsg.actions and viewTick, and
+ *    PlayerState carries HP, alive, shield, cooldowns and the current dash.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 3;
 
 /** Join options for this client's protocol version. */
 export function arenaJoinOptions(mode: GameMode = CORE_MODE): ArenaJoinOptions {
@@ -40,6 +44,8 @@ export {
   type GameMode,
 } from "./arenaJoin.js";
 export { ALL_ACTIONS, Action, INPUT_MESSAGE, UINT32_MAX, inputMsgSchema, type InputMsg } from "./inputMsg.js";
+export { PING_MESSAGE, PONG_MESSAGE, pingMsgSchema, pongMsgSchema, type PingMsg, type PongMsg } from "./pingMsg.js";
+export { MAX_MESSAGES_PER_SECOND, MAX_MESSAGE_BYTES, RECONNECTION_WINDOW_S } from "./limits.js";
 export {
   ArenaState,
   PlayerState,

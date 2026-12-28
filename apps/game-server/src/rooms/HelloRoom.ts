@@ -15,6 +15,10 @@ export interface HelloReply {
 export class HelloRoom extends ArenaRoom {
   override maxClients = 8;
 
+  override onJoin(client: Client): void {
+    this.guard(client);
+  }
+
   override messages = {
     hello: validate(helloMessageSchema, (client: Client, message) => {
       const reply: HelloReply = {

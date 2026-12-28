@@ -12,6 +12,8 @@ import {
   arenaStateSchema,
   helloMessageSchema,
   inputMsgSchema,
+  pingMsgSchema,
+  pongMsgSchema,
   protocolMismatchMessage,
   type InputMsg,
 } from "../src/index.js";
@@ -50,6 +52,11 @@ describe("InputMsg (S1-T09)", () => {
   it.each([
     ["an extra top-level field", { ...valid, extra: 1 }],
     ["a position field (S1-T12)", { ...valid, x: 100, y: 100 }],
+    ["an hp field (S3-T09)", { ...valid, hp: 100 }],
+    ["a damage field", { ...valid, damage: 100 }],
+    ["a hit claim", { ...valid, hit: "session-b" }],
+    ["a cooldown field", { ...valid, fireReadyAt: 0 }],
+    ["a rewind field", { ...valid, rewind: 12 }],
     ["an extra field inside move", { ...valid, move: { x: 0, y: 0, z: 1 } }],
     ["aim above π", { ...valid, aim: Math.PI + 1e-9 }],
     ["aim below -π", { ...valid, aim: -4 }],
@@ -99,9 +106,22 @@ describe("InputMsg (S1-T09)", () => {
   });
 });
 
+describe("ping and pong (S2-T06)", () => {
+  it.each([
+    ["ping", pingMsgSchema],
+    ["pong", pongMsgSchema],
+  ])("%s carries only a uint32 id", (_name, schema) => {
+    expect(schema.parse({ id: 0 })).toEqual({ id: 0 });
+    expect(schema.safeParse({ id: UINT32_MAX }).success).toBe(true);
+    for (const bad of [{}, { id: -1 }, { id: 1.5 }, { id: UINT32_MAX + 1 }, { id: "1" }, { id: 1, rtt: 5 }, null, undefined]) {
+      expect(schema.safeParse(bad).success).toBe(false);
+    }
+  });
+});
+
 describe("arena join options (S1-T10, S1-T13)", () => {
   it("carries this client's PROTOCOL_VERSION and the mode", () => {
-    expect(PROTOCOL_VERSION).toBe(1);
+    expect(PROTOCOL_VERSION).toBe(3);
     expect(arenaJoinOptions()).toEqual({ protocolVersion: PROTOCOL_VERSION, mode: CORE_MODE });
     expect(arenaJoinOptions("duel")).toEqual({ protocolVersion: PROTOCOL_VERSION, mode: "duel" });
     expect(arenaJoinOptionsSchema.safeParse(arenaJoinOptions()).success).toBe(true);
@@ -119,14 +139,26 @@ describe("arena join options (S1-T10, S1-T13)", () => {
   });
 
   it("tells an outdated client to refresh", () => {
-    expect(protocolMismatchMessage(0)).toMatch(/protocol 0, server 1.*refresh the page/);
+    expect(protocolMismatchMessage(0)).toMatch(/protocol 0, server 3.*refresh the page/);
     // Anything but a number is not echoed back.
-    expect(protocolMismatchMessage("x".repeat(10_000))).toMatch(/^This game client is out of date \(no protocol version, server 1\)/);
+    expect(protocolMismatchMessage("x".repeat(10_000))).toMatch(/^This game client is out of date \(no protocol version, server 3\)/);
     expect(protocolMismatchMessage(undefined)).toMatch(/no protocol version/);
   });
 });
 
 describe("arena state (S1-T08)", () => {
+  const combat = {
+    hp: 75,
+    alive: true,
+    shieldUntil: 40,
+    fireReadyAt: 52,
+    dashReadyAt: 132,
+    shieldReadyAt: 160,
+    dashTicksLeft: 3,
+    dashX: Math.SQRT1_2,
+    dashY: -Math.SQRT1_2,
+  };
+
   it("starts empty at tick 0 and matches the strict Zod schema", () => {
     const state = new ArenaState();
     expect(state.toJSON()).toEqual({ serverTick: 0, mode: "", players: {} });
@@ -142,17 +174,21 @@ describe("arena state (S1-T08)", () => {
     player.y = 123.456;
     player.aim = -Math.PI;
     player.lastProcessedSeq = 7;
+    Object.assign(player, combat);
     state.players.set("session-a", player);
     const json = arenaStateSchema.parse(state.toJSON());
-    expect(json.players["session-a"]).toEqual({ x: 0.1 + 0.2, y: 123.456, vx: 0, vy: 0, aim: -Math.PI, lastProcessedSeq: 7 });
+    expect(json.players["session-a"]).toEqual({ x: 0.1 + 0.2, y: 123.456, vx: 0, vy: 0, aim: -Math.PI, lastProcessedSeq: 7, ...combat });
   });
 
   it("rejects unknown fields and invalid values in a snapshot", () => {
     const base = { serverTick: 1, mode: CORE_MODE, players: {} };
-    const player = { x: 1, y: 1, vx: 0, vy: 0, aim: 0, lastProcessedSeq: 0 };
+    const player = { x: 1, y: 1, vx: 0, vy: 0, aim: 0, lastProcessedSeq: 0, ...combat };
     expect(arenaStateSchema.safeParse({ ...base, extra: true }).success).toBe(false);
     expect(arenaStateSchema.safeParse({ ...base, serverTick: -1 }).success).toBe(false);
-    expect(arenaStateSchema.safeParse({ ...base, players: { a: { ...player, hp: 100 } } }).success).toBe(false);
+    expect(arenaStateSchema.safeParse({ ...base, players: { a: { ...player, score: 100 } } }).success).toBe(false);
+    for (const bad of [{ hp: -1 }, { hp: 12.5 }, { hp: undefined }, { alive: 1 }, { shieldUntil: -1 }, { dashTicksLeft: 256 }, { dashX: Number.NaN }]) {
+      expect(arenaStateSchema.safeParse({ ...base, players: { a: { ...player, ...bad } } }).success).toBe(false);
+    }
     expect(arenaStateSchema.safeParse({ ...base, players: { a: { ...player, x: Number.NaN } } }).success).toBe(false);
     expect(arenaStateSchema.safeParse({ ...base, players: { a: player } }).success).toBe(true);
   });

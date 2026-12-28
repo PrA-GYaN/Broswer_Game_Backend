@@ -43,6 +43,23 @@ describe("SENTRY_DSN", () => {
   });
 });
 
+describe("INTERP_DELAY (S3-T06)", () => {
+  const parse = (INTERP_DELAY?: string) =>
+    parseEnv(gameServerEnvSchema, "game-server", { REDIS_URL: "redis://localhost:6379", DATABASE_URL: "postgres://arena@localhost/arena", INTERP_DELAY })
+      .INTERP_DELAY;
+
+  it("defaults to 120 ms, also when empty, and takes any non-negative number", () => {
+    expect(parse()).toBe(120);
+    expect(parse("")).toBe(120);
+    expect(parse("0")).toBe(0);
+    expect(parse("87.5")).toBe(87.5);
+  });
+
+  it.each(["-1", "fast", "Infinity"])("rejects %s", (value) => {
+    expect(() => parse(value)).toThrow(/INTERP_DELAY/);
+  });
+});
+
 describe("LOG_LEVEL", () => {
   const base = { REDIS_URL: "redis://localhost:6379", DATABASE_URL: "postgres://arena@localhost/arena" };
 

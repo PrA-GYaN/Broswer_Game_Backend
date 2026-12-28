@@ -1,34 +1,68 @@
 /**
- * The authoritative arena room (S1-T10 to S1-T13, SRS §7.1, §7.2, §8.3).
+ * The authoritative arena room (S1-T10 to S1-T13, Sprints 2 and 3, SRS §7.1, §7.2, §7.6, §8.3).
  *
  * - The room owns the simulation: a game-core GameState, advanced by
  *   game-core's `step` exactly once per fixed 33.3 ms tick (30 Hz).
+ * - Each input a player sends moves them by one tick and costs one credit.
+ *   Credits arrive at 1 per tick, so no client can beat the maximum speed on
+ *   average, but one that stalled briefly can catch up (ADR-005).
+ * - game-core judges and applies each input's actions (fire, dash, shield). A
+ *   shot is tested against where the other players were at the shooter's
+ *   viewTick, within a limit (rewind.ts, ADR-004).
  * - Colyseus sends the ArenaState schema to clients at 20 Hz. `serverTick`
  *   changes every tick, so every patch carries it.
- * - Clients only send InputMsg, validated by the strict protocol schema. No
- *   message can set a position: positions are copied from the simulation.
+ * - Clients only send InputMsg and PongMsg, validated by strict protocol
+ *   schemas. No message can set a position, HP or a cooldown: they are copied
+ *   from the simulation. Limits and kicks are in ArenaRoom.
+ * - A player who loses their connection keeps their slot for 20 s.
  * - Rooms are grouped by `mode` (filterBy, see app.ts) and refuse a client
  *   with another PROTOCOL_VERSION before any room is created or joined.
  */
 import { randomInt } from "node:crypto";
-import { ServerError, validate, type Client } from "@colyseus/core";
-import { TICK_RATE, addPlayer, createState, removePlayer, step, type GameState, type PlayerInput } from "@pragyan0000/arena-game-core";
+import { DEFAULT_INTERP_DELAY_MS } from "@arena/config/env";
+import { ClientState, CloseCode, ServerError, validate, type Client } from "@colyseus/core";
+import {
+  ACTION_FIRE,
+  LASER_DAMAGE,
+  TICK_RATE,
+  addPlayer,
+  advancePlayerWithActions,
+  castLaser,
+  createState,
+  damagePlayer,
+  hitboxOf,
+  removePlayer,
+  stepWithActions,
+  type ActionResult,
+  type GameState,
+} from "@pragyan0000/arena-game-core";
 import {
   ArenaState,
   INPUT_MESSAGE,
+  PING_MESSAGE,
+  PONG_MESSAGE,
   PROTOCOL_MISMATCH_CODE,
   PROTOCOL_VERSION,
   PlayerState,
+  RECONNECTION_WINDOW_S,
   arenaJoinOptionsSchema,
   gameModeSchema,
   inputMsgSchema,
+  pongMsgSchema,
   protocolMismatchMessage,
   type ArenaJoinOptions,
   type InputMsg,
+  type PingMsg,
 } from "@pragyan0000/arena-protocol";
 import { rootLogger } from "../logger.js";
-import { ArenaRoom } from "./ArenaRoom.js";
+import { countRejection } from "../rejections.js";
+import { ArenaRoom, type KickReason } from "./ArenaRoom.js";
+import { InputCredits } from "./InputCredits.js";
 import { InputQueue } from "./InputQueue.js";
+import { OverflowTimer } from "./OverflowTimer.js";
+import { PositionHistory } from "./PositionHistory.js";
+import { RttTracker } from "./RttTracker.js";
+import { rewindTicks } from "./rewind.js";
 
 /** At most 8 humans per room (SRS §8.3). */
 export const MAX_PLAYERS = 8;
@@ -37,6 +71,15 @@ export const PATCH_RATE_HZ = 20;
 export const PATCH_MS = 1000 / PATCH_RATE_HZ;
 /** Inputs a player may have waiting (SRS §7.2); more are dropped and counted. */
 export const INPUT_QUEUE_LIMIT = 10;
+/** Input credits a player can save up: 200 ms of catching up (SRS §7.2). */
+export const MAX_BANKED_CREDITS = 6;
+/** Inputs applied for one player in one tick, at most (SRS §7.2). */
+export const MAX_INPUTS_PER_TICK = 2;
+/** A queue that overflows continuously for longer than this gets its player kicked: 2 s. */
+export const OVERFLOW_KICK_TICKS = 2 * TICK_RATE;
+/** An overflow ends after this long without a dropped input: 200 ms. */
+export const OVERFLOW_GAP_TICKS = TICK_RATE / 5;
+export const PING_INTERVAL_MS = 1000;
 /** HTTP status for join options that are not valid. */
 export const INVALID_JOIN_OPTIONS_CODE = 400;
 
@@ -56,6 +99,33 @@ export function checkJoinOptions(options: unknown): ArenaJoinOptions {
     throw new ServerError(INVALID_JOIN_OPTIONS_CODE, `Invalid join options: ${problems.join("; ")}`);
   }
   return parsed.data;
+}
+
+/** What the server keeps about one player besides their character. */
+interface PlayerSession {
+  /** The current connection, or the last one while disconnected. */
+  client: Client;
+  /** False while the slot is held for a player who lost their connection. */
+  connected: boolean;
+  readonly queue: InputQueue;
+  readonly credits: InputCredits;
+  readonly overflow: OverflowTimer;
+  droppedThisTick: boolean;
+  readonly rtt: RttTracker;
+}
+
+/** An input applied in the current tick, and what became of its actions. */
+interface AppliedInput {
+  readonly id: string;
+  readonly input: InputMsg;
+  readonly result: ActionResult;
+}
+
+/** An accepted FIRE action, waiting for step 5. */
+interface Shot {
+  readonly shooterId: string;
+  readonly aim: number;
+  readonly viewTick: number;
 }
 
 export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
@@ -79,16 +149,27 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
   override state = new ArenaState();
 
   #sim: GameState = createState(0);
-  readonly #queues = new Map<string, InputQueue>();
+  readonly #sessions = new Map<string, PlayerSession>();
+  readonly #history = new PositionHistory();
+  #interpDelayMs = DEFAULT_INTERP_DELAY_MS;
+  /** Passed from step 3 to step 4, and from step 4 to step 5, of the same tick. */
+  #applied: AppliedInput[] = [];
+  #shots: Shot[] = [];
 
   override messages = {
     [INPUT_MESSAGE]: validate(inputMsgSchema, (client: Client, input) => this.#receive(client, input)),
+    [PONG_MESSAGE]: validate(pongMsgSchema, (client: Client, { id }) => {
+      this.#sessions.get(client.sessionId)?.rtt.pong(id, performance.now());
+    }),
   };
 
   override onCreate(options: unknown): void {
     // Rooms created by the server itself (tests, later bots) skip onAuth, so the mode is checked here too.
     const mode = gameModeSchema.safeParse((options as { mode?: unknown } | undefined)?.mode);
     if (!mode.success) throw new ServerError(INVALID_JOIN_OPTIONS_CODE, "Invalid join options: mode");
+
+    // From defineRooms, never from a client: checkJoinOptions refuses unknown options.
+    this.#interpDelayMs = (options as { interpDelayMs?: number }).interpDelayMs ?? DEFAULT_INTERP_DELAY_MS;
 
     const seed = randomInt(0, 2 ** 32) | 0;
     this.#sim = createState(seed);
@@ -98,24 +179,78 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     // steps at once, so the room stays at 30 ticks per second (R85-04).
     // 1000 / TICK_RATE is game-core's TICK_MS.
     this.setFixedTimestep(() => this.tick(), TICK_RATE);
+    this.clock.setInterval(() => this.#pingPlayers(), PING_INTERVAL_MS);
     this.log.info({ mode: mode.data, seed, tickRateHz: TICK_RATE, patchRateHz: PATCH_RATE_HZ, maxPlayers: MAX_PLAYERS }, "arena room created");
   }
 
   override onJoin(client: Client): void {
+    this.guard(client);
     this.#sim = addPlayer(this.#sim, client.sessionId);
-    this.#queues.set(client.sessionId, new InputQueue(INPUT_QUEUE_LIMIT));
-    const player = new PlayerState();
-    this.state.players.set(client.sessionId, player);
-    this.#copyPlayers();
-    this.#playerLog(client).info({ players: this.clients.length }, "player joined");
+    this.#sessions.set(client.sessionId, {
+      client,
+      connected: true,
+      queue: new InputQueue(INPUT_QUEUE_LIMIT),
+      credits: new InputCredits(MAX_BANKED_CREDITS),
+      overflow: new OverflowTimer(OVERFLOW_KICK_TICKS, OVERFLOW_GAP_TICKS),
+      droppedThisTick: false,
+      rtt: new RttTracker(),
+    });
+    this.state.players.set(client.sessionId, new PlayerState());
+    this.#publish();
+    this.#playerLog(client).info({ players: this.#sessions.size }, "player joined");
   }
 
+  /**
+   * The connection was lost without the client asking to leave: hold the slot
+   * for RECONNECTION_WINDOW_S (S2-T09, SRS §8.3). The character stays in the
+   * arena and stands still. Colyseus counts the held seat towards maxClients,
+   * keeps the room alive, and calls onLeave if the time runs out.
+   */
+  override onDrop(client: Client, code?: number): void {
+    const session = this.#sessions.get(client.sessionId);
+    if (!session) return; // kicked: no slot is held
+    session.connected = false;
+    session.queue.discard();
+    this.#playerLog(client).info({ code, holdS: RECONNECTION_WINDOW_S }, "player disconnected");
+    // Rejects when the time runs out, or at once if the room is closing. onLeave handles both.
+    this.allowReconnection(client, RECONNECTION_WINDOW_S).catch(() => undefined);
+  }
+
+  /** The player is back: same slot, character, position and lastProcessedSeq, on a fresh connection. */
+  override onReconnect(client: Client): void {
+    const session = this.#sessions.get(client.sessionId);
+    if (!session) throw new ServerError(CloseCode.FAILED_TO_RECONNECT, "This player is no longer in the room.");
+    this.guard(client);
+    session.client = client;
+    session.connected = true;
+    session.credits.reset();
+    session.overflow.reset();
+    session.droppedThisTick = false;
+    session.rtt.reset();
+    this.#playerLog(client).info({ players: this.#sessions.size }, "player reconnected");
+  }
+
+  /** A deliberate leave, or the end of a held slot. A kicked player is already gone by now. */
   override onLeave(client: Client, code?: number): void {
+    this.#removePlayer(client, { code });
+  }
+
+  protected override onKick(client: Client, reason: KickReason): void {
+    this.#removePlayer(client, { kicked: reason });
+  }
+
+  #removePlayer(client: Client, details: { code?: number | undefined; kicked?: KickReason }): void {
+    const session = this.#sessions.get(client.sessionId);
+    if (!session) return;
+    this.#sessions.delete(client.sessionId);
     this.#sim = removePlayer(this.#sim, client.sessionId);
-    const dropped = this.#queues.get(client.sessionId)?.dropped;
-    this.#queues.delete(client.sessionId);
     this.state.players.delete(client.sessionId);
-    this.#playerLog(client).info({ code, players: this.clients.length, droppedInputs: dropped }, "player left");
+    this.#playerLog(client).info({ ...details, players: this.#sessions.size, droppedInputs: session.queue.dropped }, "player left");
+  }
+
+  /** A player's smoothed RTT in ms. Undefined until they answer a ping, so callers need a fallback. */
+  smoothedRtt(sessionId: string): number | undefined {
+    return this.#sessions.get(sessionId)?.rtt.smoothedMs;
   }
 
   override onDispose(): void {
@@ -123,35 +258,156 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
   }
 
   /**
-   * One fixed simulation tick: take each player's oldest queued input, step
-   * the game-core simulation once, then copy the result into the synchronised
-   * state. Protected so tests can observe or break it.
+   * One fixed simulation tick, in the order of SRS §7.2. The empty steps are
+   * filled in by later sprints. Protected so tests can observe or break it.
    */
   protected tick(): void {
-    const inputs = new Map<string, PlayerInput>();
-    for (const [sessionId, queue] of this.#queues) {
-      const input = queue.next();
-      if (input === undefined) continue;
-      inputs.set(sessionId, input);
-      const player = this.state.players.get(sessionId);
-      if (player) player.lastProcessedSeq = input.seq;
+    this.#earnCredits(); // 1
+    this.#queueBotInputs(); // 2
+    this.#processInputs(); // 3
+    this.#checkGameRules(); // 4
+    this.#resolveCombat(); // 5
+    this.#updateWorld(); // 6
+    this.#recordHistory(); // 7
+    this.#checkMatchEnd(); // 8
+
+    this.#publish();
+    this.#kickOverflowing();
+  }
+
+  /** Step 1: each player earns 1 input credit (S2-T01). */
+  #earnCredits(): void {
+    for (const session of this.#sessions.values()) if (session.connected) session.credits.earn();
+  }
+
+  /** Step 2 (S5): bots add their inputs to their queues, and then follow the same path as humans. */
+  #queueBotInputs(): void {}
+
+  /**
+   * Step 3: apply each player's queued inputs in seq order, 1 credit each and
+   * at most MAX_INPUTS_PER_TICK (S2-T02). Everyone's first input is applied
+   * together by `step`; the second inputs follow one by one in player id
+   * order, so the result depends only on the inputs. A player with no input
+   * stands still.
+   */
+  #processInputs(): void {
+    this.#applied = [];
+    const first = new Map<string, InputMsg>();
+    const extra: Array<[id: string, input: InputMsg]> = [];
+    for (const { id } of this.#sim.players) {
+      const session = this.#sessions.get(id);
+      if (!session?.connected) continue;
+      const { queue, credits } = session;
+      for (let n = 0; n < MAX_INPUTS_PER_TICK && queue.size > 0 && credits.spend(); n++) {
+        const input = queue.next()!;
+        if (n === 0) first.set(id, input);
+        else extra.push([id, input]);
+        this.state.players.get(id)!.lastProcessedSeq = input.seq;
+      }
+      if (queue.size > 0 && credits.banked === 0) countRejection("budget");
+      credits.settle();
     }
-    this.#sim = step(this.#sim, inputs);
-    this.state.serverTick = this.#sim.tick;
-    this.#copyPlayers();
+    const { state, actions } = stepWithActions(this.#sim, first);
+    this.#sim = state;
+    for (const [id, input] of first) this.#applied.push({ id, input, result: actions.get(id)! });
+    for (const [id, input] of extra) {
+      const next = advancePlayerWithActions(this.#sim, id, input);
+      this.#sim = next.state;
+      this.#applied.push({ id, input, result: next.actions.get(id)! });
+    }
+  }
+
+  /**
+   * Step 4: the outcome of the game rules (S3-T04): alive, cooldowns and fire
+   * rate. game-core has already checked them in step 3, action by action as it
+   * applied each input, because a dash changes that very input's movement. Here
+   * the refused actions are counted and the accepted shots lined up for step 5.
+   */
+  #checkGameRules(): void {
+    this.#shots = [];
+    for (const { id, input, result } of this.#applied) {
+      countRejection("cooldown", countBits(result.onCooldown));
+      countRejection("dead", countBits(result.whileDead));
+      if (result.accepted & ACTION_FIRE) this.#shots.push({ shooterId: id, aim: input.aim, viewTick: input.viewTick });
+    }
+  }
+
+  /**
+   * Step 5: shots and damage (S3-T08, S3-T09). Movement collisions are part of
+   * step 3, as in the client's prediction.
+   *
+   * Shots are resolved in player id order, so the result doesn't depend on the
+   * order messages arrived in. A player killed by an earlier shot doesn't get
+   * theirs. The fire interval allows each player at most one shot per tick.
+   */
+  #resolveCombat(): void {
+    this.#shots.sort((a, b) => (a.shooterId < b.shooterId ? -1 : 1));
+    for (const shot of this.#shots) this.#resolveShot(shot);
+  }
+
+  /**
+   * The laser starts where the shooter is now and is tested against where the
+   * others were at the shooter's viewTick, within the rewind limit. That only
+   * reads recorded copies; the damage goes to the target as they are now.
+   */
+  #resolveShot({ shooterId, aim, viewTick }: Shot): void {
+    const { tick, players } = this.#sim;
+    const shooter = players.find((p) => p.id === shooterId);
+    if (!shooter?.alive) return;
+    const rewind = rewindTicks(tick, viewTick, this.smoothedRtt(shooterId), this.#interpDelayMs);
+    // The current tick is recorded in step 7, so for no rewind the live positions are used.
+    const hitboxes = rewind === 0 ? players.map(hitboxOf) : this.#history.at(tick - rewind);
+    // Only players who are alive now can be hit, or be in the way.
+    const targets = hitboxes.filter(({ id }) => id !== shooterId && players.some((p) => p.id === id && p.alive));
+    const hit = castLaser(shooter, aim, targets);
+    if (hit) this.#sim = damagePlayer(this.#sim, hit.id, LASER_DAMAGE);
+  }
+
+  /** Step 6 (S4): zone, pickups and timers, once per tick. */
+  #updateWorld(): void {}
+
+  /** Step 7: save every player's position and hitbox for later shots (S3-T05). */
+  #recordHistory(): void {
+    this.#history.record(this.#sim.tick, this.#sim.players.map(hitboxOf));
+  }
+
+  /** Step 8 (S4): end the match when it is over. */
+  #checkMatchEnd(): void {}
+
+  /** Kicks players whose queue has kept overflowing for more than 2 s (S2-T03). */
+  #kickOverflowing(): void {
+    for (const session of this.#sessions.values()) {
+      const tooLong = session.overflow.update(session.droppedThisTick);
+      session.droppedThisTick = false;
+      if (tooLong) this.kick(session.client, "queue_overflow");
+    }
   }
 
   #receive(client: Client, input: InputMsg): void {
-    const queue = this.#queues.get(client.sessionId);
-    if (!queue) return;
+    const session = this.#sessions.get(client.sessionId);
+    if (!session) return;
+    if (session.queue.push(input) !== "full") return;
+    countRejection("queue_full");
+    session.droppedThisTick = true;
     // Warn once per player; the totals are logged when the player leaves.
-    if (queue.push(input) === "full" && queue.dropped.full === 1) {
-      this.#playerLog(client).warn({ limit: queue.limit }, "input queue full: dropping inputs");
+    if (session.queue.dropped.full === 1) {
+      this.#playerLog(client).warn({ limit: session.queue.limit }, "input queue full: dropping inputs");
     }
   }
 
-  /** Copies positions from the simulation into the synchronised state: the only place positions are written. */
-  #copyPlayers(): void {
+  /** Sends every connected player a ping (S2-T06). */
+  #pingPlayers(): void {
+    for (const { client, connected, rtt } of this.#sessions.values()) {
+      // Before the join handshake is done Colyseus holds messages back, which would count as latency.
+      if (!connected || client.state !== ClientState.JOINED) continue;
+      const ping: PingMsg = { id: rtt.ping(performance.now()) };
+      client.send(PING_MESSAGE, ping);
+    }
+  }
+
+  /** Copies the simulation into the synchronised state: the only place positions and combat values are written. */
+  #publish(): void {
+    this.state.serverTick = this.#sim.tick;
     for (const p of this.#sim.players) {
       const player = this.state.players.get(p.id);
       if (!player) continue;
@@ -160,10 +416,25 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
       player.vx = p.vx;
       player.vy = p.vy;
       player.aim = p.aim;
+      player.hp = p.hp;
+      player.alive = p.alive;
+      player.shieldUntil = p.shieldUntil;
+      player.fireReadyAt = p.fireReadyAt;
+      player.dashReadyAt = p.dashReadyAt;
+      player.shieldReadyAt = p.shieldReadyAt;
+      player.dashTicksLeft = p.dashTicksLeft;
+      player.dashX = p.dashX;
+      player.dashY = p.dashY;
     }
   }
 
   #playerLog(client: Client) {
     return this.log.child({ sessionId: client.sessionId, userId: null });
   }
+}
+
+function countBits(mask: number): number {
+  let count = 0;
+  for (let rest = mask; rest !== 0; rest &= rest - 1) count++;
+  return count;
 }

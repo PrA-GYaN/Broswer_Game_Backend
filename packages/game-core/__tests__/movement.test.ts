@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { PLAYER_SPEED, movePlayer, type PlayerInput, type PlayerState } from "../src/index.js";
+import { PLAYER_SPEED, createPlayer, movePlayer, type PlayerInput, type PlayerState } from "../src/index.js";
 
-const player: PlayerState = Object.freeze({ id: "a", x: 100, y: 200, vx: 0, vy: 0, aim: 0.5 });
+const player: PlayerState = Object.freeze({ ...createPlayer("a", 100, 200), aim: 0.5 });
 
 const input = (x: number, y: number, aim = 0): PlayerInput => ({ move: { x, y }, aim, actions: 0 });
 
 describe("movePlayer (S1-T05)", () => {
   it("stands still with no direction, and takes the new aim", () => {
-    expect(movePlayer(player, input(0, 0, 1))).toEqual({ id: "a", x: 100, y: 200, vx: 0, vy: 0, aim: 1 });
+    expect(movePlayer(player, input(0, 0, 1))).toEqual({ ...player, aim: 1 });
   });
 
   it.each([
@@ -56,6 +56,6 @@ describe("movePlayer (S1-T05)", () => {
     const first = movePlayer(player, frozenInput);
     expect(movePlayer(player, frozenInput)).toEqual(first);
     expect(first).not.toBe(player);
-    expect(player).toEqual({ id: "a", x: 100, y: 200, vx: 0, vy: 0, aim: 0.5 });
+    expect(player).toEqual({ ...createPlayer("a", 100, 200), aim: 0.5 });
   });
 });

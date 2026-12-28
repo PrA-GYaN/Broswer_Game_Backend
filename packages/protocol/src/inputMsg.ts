@@ -24,7 +24,7 @@ export const ALL_ACTIONS = Action.FIRE | Action.DASH | Action.SHIELD;
 
 export const UINT32_MAX = 0xffff_ffff;
 
-const uint32 = () => z.number().int().min(0).max(UINT32_MAX);
+export const uint32 = () => z.number().int().min(0).max(UINT32_MAX);
 
 /** One movement axis from WASD: -1, 0 or 1 (SRS §7.3). */
 const axis = () => z.number().int().min(-1).max(1);
@@ -38,7 +38,11 @@ export const inputMsgSchema = z.strictObject({
   aim: z.number().min(-Math.PI).max(Math.PI),
   /** Bitmask of Action values. */
   actions: z.number().int().min(0).max(ALL_ACTIONS),
-  /** The server tick the client was drawing other players at (used by lag compensation, S3). */
+  /**
+   * The serverTick at which the client was drawing the other players, rounded to
+   * a whole tick. The server judges a shot against where they were at that tick,
+   * within a limit (lag compensation, S3).
+   */
   viewTick: uint32(),
 });
 export type InputMsg = z.infer<typeof inputMsgSchema>;
