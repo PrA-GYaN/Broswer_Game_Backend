@@ -23,7 +23,7 @@ import { isOutsideZone, zoneAt } from "./zone.js";
 
 /** Starts a match between the players in the state. The next tick is the first one played. */
 export function startMatch(state: GameState): GameState {
-  const participants = state.players.map(({ id }): Participant => ({ id, eliminations: 0, eliminatedAt: null, lastHitBy: null, lastHitAt: 0 }));
+  const participants = state.players.map(({ id }): Participant => ({ id, eliminations: 0, deaths: 0, damageDealt: 0, eliminatedAt: null, lastHitBy: null, lastHitAt: 0 }));
   const match: MatchState = { startTick: state.tick, zone: zoneAt(0), participants, pickups: [], respawns: [], nextPickupId: 1, end: null };
   return spawnPickups({ ...state, match }, match, MATCH_PICKUPS);
 }
@@ -64,7 +64,7 @@ export function standings({ tick, match }: GameState): Standing[] {
       p.eliminations * ELIMINATION_SCORE +
       Math.floor(survivedTicks / TICK_RATE) * SURVIVAL_SCORE_PER_SECOND +
       (soleSurvivor && p.eliminatedAt === null ? LAST_STANDING_SCORE : 0);
-    return { id: p.id, eliminations: p.eliminations, score, eliminatedAt: p.eliminatedAt };
+    return { ...p, score };
   });
   type Scored = (typeof scored)[number];
   const isAhead = (a: Scored, b: Scored) => {
@@ -75,15 +75,24 @@ export function standings({ tick, match }: GameState): Standing[] {
     id: own.id,
     eliminations: own.eliminations,
     score: own.score,
+    deaths: own.deaths,
+    damageDealt: own.damageDealt,
     placement: match.end ? 1 + scored.filter((other) => isAhead(other, own)).length : 0,
   }));
 }
 
-/** Notes who damaged a player at `tick`, and credits them if `hurt` is dead now. */
-export function recordHit(match: MatchState | null, hurt: PlayerState, attackerId: PlayerId | null, tick: number): MatchState | null {
+/**
+ * Notes who took how much HP from a player at `tick`, and credits them with the
+ * elimination if `hurt` is dead now.
+ */
+export function recordHit(match: MatchState | null, before: PlayerState, hurt: PlayerState, attackerId: PlayerId | null, tick: number): MatchState | null {
   if (!match) return null;
-  if (!hurt.alive) return eliminate(match, hurt.id, attackerId, tick);
-  return { ...match, participants: match.participants.map((p) => (p.id === hurt.id ? { ...p, lastHitBy: attackerId, lastHitAt: tick } : p)) };
+  const participants = match.participants.map((p) => {
+    if (p.id === attackerId) return { ...p, damageDealt: p.damageDealt + before.hp - hurt.hp };
+    return p.id === hurt.id ? { ...p, lastHitBy: attackerId, lastHitAt: tick } : p;
+  });
+  const next = { ...match, participants };
+  return hurt.alive ? next : eliminate(next, hurt.id, attackerId, tick);
 }
 
 /** A player left after `tick`. They are out from the next tick on, unless they already were or the match is over. */
@@ -96,7 +105,7 @@ function eliminate(match: MatchState, victimId: PlayerId, creditedId: PlayerId |
   return {
     ...match,
     participants: match.participants.map((p) => {
-      if (p.id === victimId) return { ...p, eliminatedAt: tick };
+      if (p.id === victimId) return { ...p, eliminatedAt: tick, deaths: 1 };
       return p.id === creditedId ? { ...p, eliminations: p.eliminations + 1 } : p;
     }),
   };

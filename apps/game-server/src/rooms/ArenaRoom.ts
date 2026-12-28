@@ -34,7 +34,8 @@ import { rootLogger, type Logger } from "../logger.js";
 import { countRejection } from "../rejections.js";
 import { MessageRate } from "./MessageRate.js";
 
-export type KickReason = "schema" | "queue_overflow" | "message_rate" | "message_size";
+/** `admin`: an operator removed the player (admin/kickChannel.ts). */
+export type KickReason = "schema" | "queue_overflow" | "message_rate" | "message_size" | "admin";
 
 /**
  * How long a kicked client gets to complete the WebSocket close handshake
@@ -132,6 +133,11 @@ export abstract class ArenaRoom<T extends RoomOptions = RoomOptions> extends Roo
     };
   }
 
+  /** Whose connection this is, for the log. */
+  protected userIdOf(_client: Client): string | null {
+    return null;
+  }
+
   /**
    * Removes a client for good. The room forgets them at once (`onKick`),
    * whatever their connection does; nothing more they send is handled, and
@@ -142,7 +148,7 @@ export abstract class ArenaRoom<T extends RoomOptions = RoomOptions> extends Roo
     this.#kicked.add(client);
     if (reason === "schema") countRejection("schema");
     else if (reason === "message_rate" || reason === "message_size") countRejection("rate_limit");
-    this.log.warn({ sessionId: client.sessionId, userId: null, reason }, "client kicked");
+    this.log.warn({ sessionId: client.sessionId, userId: this.userIdOf(client), reason }, "client kicked");
 
     // Colyseus drops messages from a leaving client, including any already buffered.
     client.state = ClientState.LEAVING;

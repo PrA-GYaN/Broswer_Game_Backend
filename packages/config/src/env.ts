@@ -27,14 +27,70 @@ const nodeEnv = z.enum(["development", "test", "production"]).default("developme
 /** How far in the past clients draw other players, in ms (SRS §7.5). */
 export const DEFAULT_INTERP_DELAY_MS = 120;
 
+/** Strips PEM armour and line breaks (also ones written as "\\n"), which leaves the base64 body. */
+const keyBody = (key: string) => key.replace(/-----[A-Z ]+-----/g, "").replace(/\\n|\s/g, "");
+const isKeyBody = (body: string) => /^[A-Za-z0-9+/]{40,}={0,2}$/.test(body);
+const KEY_ID = /^[A-Za-z0-9._-]{1,64}$/;
+
+/** `{"<kid>": "<public key>"}`: every key whose tokens are accepted, normally the current and the previous one. */
+const publicKeys = z.string().transform((raw, ctx): Record<string, string> => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    parsed = undefined;
+  }
+  const keys = z.record(z.string().regex(KEY_ID), z.string().transform(keyBody).refine(isKeyBody)).safeParse(parsed);
+  if (keys.success && Object.keys(keys.data).length > 0) return keys.data;
+  // Doesn't repeat the value: a private key pasted here by mistake must not end up in a log.
+  ctx.addIssue({ code: "custom", message: 'must be a JSON object of key ids and Ed25519 public keys, like {"k1":"MCowBQ..."}' });
+  return z.NEVER;
+});
+
+/** Comma-separated origins, like https://example.com. */
+const origins = z.string().transform((raw, ctx): string[] => {
+  const list = raw.split(",").map((origin) => origin.trim()).filter(Boolean);
+  const isOrigin = (value: string) => URL.canParse(value) && /^https?:$/.test(new URL(value).protocol) && new URL(value).origin === value;
+  if (list.length > 0 && list.every(isOrigin)) return list;
+  ctx.addIssue({ code: "custom", message: "must be a comma-separated list of origins like https://example.com, without a path or a slash at the end" });
+  return z.NEVER;
+});
+
+const perMinute = (fallback: number) => z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().int().positive().default(fallback));
+
 /** apps/game-server (SRS §16). */
 export const gameServerEnvSchema = z.object({
   NODE_ENV: nodeEnv,
   PORT: z.coerce.number().int().positive().default(2567),
   REDIS_URL: requiredUrl(["redis:", "rediss:"]),
   DATABASE_URL: requiredUrl(["postgres:", "postgresql:"]),
-  // Optional until auth lands (Sprint 4 / M4).
-  GAME_TOKEN_PUBLIC_KEYS: optionalString(),
+  /** Signs the session cookies and session tokens (Better Auth). */
+  BETTER_AUTH_SECRET: requiredString().pipe(z.string().min(32, "must have at least 32 characters")),
+  /** The address browsers reach /api/auth on. OAuth callbacks go to <this>/api/auth/callback/<provider>. */
+  BETTER_AUTH_URL: requiredUrl(["https:", "http:"]),
+  GOOGLE_CLIENT_ID: optionalString(),
+  GOOGLE_CLIENT_SECRET: optionalString(),
+  GITHUB_CLIENT_ID: optionalString(),
+  GITHUB_CLIENT_SECRET: optionalString(),
+  /** Ed25519 private key (PKCS#8) that signs game tokens, and the id of its public key. Secret. */
+  GAME_TOKEN_PRIVATE_KEY: requiredString().pipe(z.string().transform(keyBody).refine(isKeyBody, "must be an Ed25519 private key in PKCS#8 (PEM or its base64 body)")),
+  GAME_TOKEN_KID: requiredString().pipe(z.string().regex(KEY_ID, "may only have letters, digits, dots, _ and -")),
+  GAME_TOKEN_PUBLIC_KEYS: requiredString().pipe(publicKeys),
+  GAME_TOKEN_AUDIENCE: z.preprocess((v) => (v === "" ? undefined : v), z.string().default("game")),
+  /** Websites that may call this server from a browser. */
+  ALLOWED_ORIGINS: requiredString().pipe(origins),
+  /**
+   * Header in which the hosting proxy puts the client's address, for the rate limits.
+   * Only name one that the proxy always overwrites. Unset: the address of the connection.
+   */
+  CLIENT_IP_HEADER: optionalString().pipe(z.string().toLowerCase().optional()),
+  /** Requests per minute. The first three count per client address, the last per user. */
+  RATE_LIMIT_API_PER_MIN: perMinute(120),
+  RATE_LIMIT_SIGN_IN_PER_MIN: perMinute(10),
+  RATE_LIMIT_JOIN_PER_MIN: perMinute(30),
+  RATE_LIMIT_TOKEN_PER_MIN: perMinute(20),
+  /** How good the bots are. The names are bot-brain's BOT_DIFFICULTIES. */
+  BOT_DIFFICULTY: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["easy", "normal", "hard"]).default("normal")),
   // Optional until more than one machine runs (ADR-010).
   GAME_SERVER_PUBLIC_ADDRESS: optionalString(),
   /** Sentry project DSN (OBS-02). Unset: errors are only logged (local dev, CI). */
@@ -57,6 +113,22 @@ export const gameServerEnvSchema = z.object({
   FLY_APP_NAME: optionalString(),
 });
 export type GameServerEnv = z.infer<typeof gameServerEnvSchema>;
+
+/** gameServerEnvSchema plus the rules between variables. Separate, because a refined schema has no `pick`. */
+export const gameServerStartupSchema = gameServerEnvSchema.superRefine((env, ctx) => {
+  const problem = (variable: string, message: string) => ctx.addIssue({ code: "custom", path: [variable], message });
+  for (const provider of ["GOOGLE", "GITHUB"] as const) {
+    const [id, secret] = [`${provider}_CLIENT_ID`, `${provider}_CLIENT_SECRET`] as const;
+    if (env[id] && !env[secret]) problem(secret, `is required when ${id} is set`);
+    if (env[secret] && !env[id]) problem(id, `is required when ${secret} is set`);
+  }
+  if (!Object.hasOwn(env.GAME_TOKEN_PUBLIC_KEYS, env.GAME_TOKEN_KID)) {
+    problem("GAME_TOKEN_PUBLIC_KEYS", "must contain the key named by GAME_TOKEN_KID");
+  }
+});
+
+/** The admin commands (ban, unban, kick), which run outside the server. */
+export const adminEnvSchema = gameServerEnvSchema.pick({ DATABASE_URL: true, REDIS_URL: true });
 
 /** The region this server runs in: REGION, else the one Fly.io injects, else "local". */
 export function regionFrom(env: Pick<GameServerEnv, "REGION" | "FLY_REGION">): string {

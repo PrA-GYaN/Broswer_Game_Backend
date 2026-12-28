@@ -93,6 +93,10 @@ export interface Pickup {
 export interface Participant {
   readonly id: PlayerId;
   readonly eliminations: number;
+  /** 1 once they are out, whether they died or left. There is no respawn. */
+  readonly deaths: number;
+  /** HP they took from others: only what was really lost, not what a shield blocked or a hit had left over. */
+  readonly damageDealt: number;
   /** The tick they died or left in. Null while they are still in the running. */
   readonly eliminatedAt: number | null;
   /** The last player whose damage they took, and when. */
@@ -123,6 +127,8 @@ export interface Standing {
   readonly id: PlayerId;
   readonly eliminations: number;
   readonly score: number;
+  readonly deaths: number;
+  readonly damageDealt: number;
   /** 1 is the best. Equal players share a placement. 0 until the match is over. */
   readonly placement: number;
 }

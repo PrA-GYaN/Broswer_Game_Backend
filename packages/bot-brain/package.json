@@ -2,7 +2,7 @@
   "name": "@arena/bot-brain",
   "version": "0.0.0",
   "private": true,
-  "description": "Pure bot decision logic: (state, botId) -> InputMsg. Skeleton.",
+  "description": "Pure bot decision logic: (state, memory) -> InputMsg.",
   "type": "module",
   "exports": {
     ".": {
@@ -20,6 +20,7 @@
     "test": "vitest run --dir __tests__ --exclude '**/*.db.test.ts'"
   },
   "dependencies": {
+    "@pragyan0000/arena-game-core": "workspace:*",
     "@pragyan0000/arena-protocol": "workspace:*"
   },
   "devDependencies": {

@@ -18,9 +18,13 @@
 import { schema, t, type SchemaType } from "@colyseus/schema";
 import { z } from "zod";
 import { UINT32_MAX } from "./inputMsg.js";
+import { roomCodeSchema } from "./roomCode.js";
 
 export const PlayerState = schema(
   {
+    /** Display name. A bot's starts with BOT_LABEL, which no human's can contain. */
+    name: t.string().default(""),
+    bot: t.boolean().default(false),
     /** Centre of the player's circle, in world units. */
     x: t.float64().default(0),
     y: t.float64().default(0),
@@ -82,11 +86,18 @@ export type PickupState = SchemaType<typeof PickupState>;
 /** One participant's score, and their result once the match has ended. */
 export const ScoreState = schema(
   {
+    /** As in PlayerState, and kept here after the participant has left. */
+    name: t.string().default(""),
+    bot: t.boolean().default(false),
     eliminations: t.uint16().default(0),
     /** So far while playing, final once the phase is `ended`. */
     score: t.uint32().default(0),
     /** 1 is the best, and equal players share a placement. 0 until the match has ended. */
     placement: t.uint8().default(0),
+    /** 1 once they are out of the match, whether they were eliminated or left. */
+    deaths: t.uint8().default(0),
+    /** HP they have taken from others. What a shield blocked doesn't count. */
+    damageDealt: t.uint32().default(0),
   },
   "ScoreState",
 );
@@ -94,8 +105,9 @@ export type ScoreState = SchemaType<typeof ScoreState>;
 
 /**
  * The life of a room (SRS §8.1), in this order. The one step back is from
- * `countdown` to `waiting`, when fewer than 2 players are left. Clients never see
- * `filling` (until bots arrive) or `disposed`, which passes as they are disconnected.
+ * `countdown` to `waiting`, when too few players are left. Clients never see
+ * `filling`, in which bots are added and which passes within one tick, or
+ * `disposed`, which passes as they are disconnected.
  *
  * Players can only move and act while `playing`. In every other phase inputs are
  * acknowledged (lastProcessedSeq) but do nothing, so don't predict them.
@@ -113,13 +125,17 @@ export const ArenaState = schema(
     phase: t.string<MatchPhase>().default("waiting"),
     /**
      * The serverTick at which the phase ends, so the time left is
-     * max(0, phaseEndsAt - serverTick) ticks. A match can end sooner, and
-     * `waiting` lasts longer while there are fewer than 2 players.
+     * max(0, phaseEndsAt - serverTick) ticks. A match can end sooner. 0 while
+     * `waiting` for a second player in a room without bots: it has no end yet.
      */
     phaseEndsAt: t.uint32().default(0),
     /** UUIDv7 of the match. Empty until it starts, and the same from then on. */
     matchId: t.string().default(""),
     mapId: t.string().default(""),
+    /** Whether bots fill the room. Without them a match needs a second player. */
+    botsEnabled: t.boolean().default(true),
+    /** The code others join a private room with. Empty in a public room. */
+    roomCode: t.string().default(""),
     zone: t.ref(ZoneState),
     /** Pickups on the map, by an id that is unique within the match. */
     pickups: t.map(PickupState),
@@ -134,6 +150,8 @@ const uint = (max: number) => z.number().int().min(0).max(max);
 const finite = () => z.number().refine(Number.isFinite, "must be finite");
 
 export const playerStateSchema = z.strictObject({
+  name: z.string(),
+  bot: z.boolean(),
   x: finite(),
   y: finite(),
   vx: finite(),
@@ -167,9 +185,13 @@ export const pickupStateSchema = z.strictObject({
 });
 
 export const scoreStateSchema = z.strictObject({
+  name: z.string(),
+  bot: z.boolean(),
   eliminations: uint(0xffff),
   score: uint(UINT32_MAX),
   placement: uint(0xff),
+  deaths: uint(0xff),
+  damageDealt: uint(UINT32_MAX),
 });
 
 export const arenaStateSchema = z.strictObject({
@@ -180,6 +202,8 @@ export const arenaStateSchema = z.strictObject({
   phaseEndsAt: uint(UINT32_MAX),
   matchId: z.union([z.literal(""), z.uuidv7()]),
   mapId: z.string(),
+  botsEnabled: z.boolean(),
+  roomCode: z.union([z.literal(""), roomCodeSchema]),
   zone: zoneStateSchema,
   pickups: z.record(z.string(), pickupStateSchema),
   scores: z.record(z.string(), scoreStateSchema),

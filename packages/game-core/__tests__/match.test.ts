@@ -70,7 +70,8 @@ const change = (state: GameState, id: string, fields: Partial<PlayerState>): Gam
   players: state.players.map((p) => (p.id === id ? { ...p, ...fields } : p)),
 });
 const kill = (state: GameState, id: string, by?: string) => damagePlayer(state, id, MAX_HP, by);
-const result = (state: GameState) => Object.fromEntries(standings(state).map(({ id, ...rest }) => [id, rest]));
+const result = (state: GameState) =>
+  Object.fromEntries(standings(state).map(({ id, eliminations, score, placement }) => [id, { eliminations, score, placement }]));
 const survival = (elapsed: number) => Math.floor(elapsed / SECOND) * SURVIVAL_SCORE_PER_SECOND;
 
 describe("the safe zone (R80-01-00)", () => {
@@ -272,6 +273,33 @@ describe("who is credited with an elimination (R30-15-00)", () => {
   });
 });
 
+describe("deaths and damage dealt (S5, GAME-10)", () => {
+  const stats = (state: GameState) => Object.fromEntries(standings(state).map(({ id, deaths, damageDealt }) => [id, [deaths, damageDealt]]));
+
+  it("count the HP a hit really took: not what was left over, and nothing through a shield", () => {
+    let state = change(safeMatch("a", "b", "c"), "c", { hp: 30 });
+    state = damagePlayer(state, "c", 25, "a");
+    expect(stats(state)).toEqual({ a: [0, 25], b: [0, 0], c: [0, 0] });
+    state = damagePlayer(state, "c", 25, "a"); // only 5 HP were left
+    expect(stats(state)).toEqual({ a: [0, 30], b: [0, 0], c: [1, 0] });
+    expect(damagePlayer(state, "c", 25, "b")).toBe(state);
+    const shielded = change(state, "b", { shieldUntil: state.tick + 10 });
+    expect(stats(damagePlayer(shielded, "b", 25, "a"))).toEqual(stats(state));
+  });
+
+  it("credit an attacker who has left, and nobody for damage without one", () => {
+    const start = removePlayer(safeMatch("a", "b", "c"), "a");
+    expect(stats(damagePlayer(damagePlayer(start, "b", 25, "a"), "b", 25))).toEqual({ a: [1, 25], b: [0, 0], c: [0, 0] });
+  });
+
+  it("count the zone's victims as dead, with no damage dealt, and leaving as one death however it happens (R85-12-00)", () => {
+    const start = change(at(matchOf({ a: CENTRE, b: { x: CENTRE.x + 50, y: CENTRE.y }, out: CORNER }), 1000), "out", { hp: 1 });
+    const state = updateMatch(step(start));
+    expect(stats(state)).toEqual({ a: [0, 0], b: [0, 0], out: [1, 0] });
+    expect(stats(removePlayer(removePlayer(state, "out"), "b"))).toEqual({ a: [0, 0], b: [1, 0], out: [1, 0] });
+  });
+});
+
 describe("the end of a match (R30-17-00)", () => {
   it("comes after exactly 180 s with two players alive, once", () => {
     expect(MATCH_TICKS).toBe(180 * SECOND);
@@ -386,6 +414,8 @@ describe("hashState covers the match (R50-07-00)", () => {
     ["a pending respawn", withMatch({ respawns: [{ kind: "health", at: 9 }] })],
     ["another next id", withMatch({ nextPickupId: 40 })],
     ["an elimination", withMatch({ participants: [{ ...a!, eliminations: 1 }, b!] })],
+    ["a death", withMatch({ participants: [{ ...a!, deaths: 1 }, b!] })],
+    ["damage dealt", withMatch({ participants: [{ ...a!, damageDealt: 1 }, b!] })],
     ["an eliminated player", withMatch({ participants: [{ ...a!, eliminatedAt: 1 }, b!] })],
     ["a last hit", withMatch({ participants: [{ ...a!, lastHitBy: "b" }, b!] })],
     ["an end", withMatch({ end: { tick: 1, reason: "time" } })],

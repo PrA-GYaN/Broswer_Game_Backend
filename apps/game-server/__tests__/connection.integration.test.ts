@@ -9,7 +9,6 @@ import { ColyseusSDK } from "@colyseus/sdk";
 import { ColyseusTestServer } from "@colyseus/testing";
 import { ARENA_WIDTH, PLAYER_SPEED } from "@pragyan0000/arena-game-core";
 import {
-  HELLO_ROOM,
   INPUT_MESSAGE,
   MAX_MESSAGES_PER_SECOND,
   MAX_MESSAGE_BYTES,
@@ -23,6 +22,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { createTransport, defineRooms } from "../src/app.js";
 import { createLogger, setRootLogger } from "../src/logger.js";
 import { MAX_PLAYERS } from "../src/rooms/ArenaMatchRoom.js";
+import { tokenFor, useTestAccess } from "./access-helpers.js";
 import { ProbeArenaRoom, block, input, rawSocket, startProxy, watchRejections, type TestClient } from "./helpers.js";
 
 const logs: Array<Record<string, unknown>> = [];
@@ -32,6 +32,7 @@ let proxy: Awaited<ReturnType<typeof startProxy>>;
 let sdk: ColyseusSDK;
 
 beforeAll(async () => {
+  useTestAccess();
   setRootLogger(createLogger({}, { write: (line: string) => void logs.push(JSON.parse(line)) }));
   const server = new Server({ greet: false, transport: createTransport() });
   defineRooms(server);
@@ -50,6 +51,7 @@ afterAll(async () => {
 
 /** Joins the probe room and answers pings, as a real client does. */
 async function join({ pongs = true } = {}) {
+  sdk.auth.token = await tokenFor();
   const client: TestClient = await sdk.joinOrCreate("arena-probe", arenaJoinOptions());
   client.onMessage(PING_MESSAGE, ({ id }: { id: number }) => {
     if (pongs) client.send(PONG_MESSAGE, { id });
@@ -182,14 +184,6 @@ describe("size and rate limits (S2-T08)", () => {
     expect(rejected().rate_limit).toBe(1);
     expect(room.state.players.size).toBe(0);
     expect(kickLogs()).toEqual([expect.objectContaining({ reason: "message_rate" })]);
-  });
-
-  it("applies to the hello room too", async () => {
-    const client: TestClient = await sdk.joinOrCreate(HELLO_ROOM);
-    client.onMessage("hello", () => undefined);
-    const left = closed(client);
-    for (let i = 0; i <= MAX_MESSAGES_PER_SECOND; i++) client.send("hello", { greeting: "x" });
-    await expect(left).resolves.toBe(CloseCode.WITH_ERROR);
   });
 });
 

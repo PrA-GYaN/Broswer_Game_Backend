@@ -5,10 +5,11 @@
  * them and they can be searched by field. Every line carries `service` and
  * `release` (the git SHA, as for Sentry). Room lines add `roomName`, `roomId`
  * and `matchId`, and player lines add `sessionId` and `userId` (see
- * rooms/ArenaRoom.ts). `matchId` and `userId` are null placeholders until
- * match records (S4) and game tokens (S5) exist.
+ * rooms/ArenaRoom.ts). `matchId` is null until the match starts. `userId` comes
+ * from the verified game token. Every line is scrubbed of secrets (access/scrub.ts).
  */
 import { pino, type DestinationStream, type LevelWithSilent, type Logger } from "pino";
+import { createScrub, type Scrub } from "./access/scrub.js";
 
 export type { Logger };
 
@@ -16,6 +17,8 @@ export interface LoggerOptions {
   level?: LevelWithSilent;
   /** Git SHA of the running deploy. */
   release?: string;
+  /** Removes secrets from each line. index.ts passes one that also knows this server's own secrets. */
+  scrub?: Scrub;
 }
 
 export function createLogger(options: LoggerOptions = {}, destination?: DestinationStream): Logger {
@@ -26,6 +29,7 @@ export function createLogger(options: LoggerOptions = {}, destination?: Destinat
       timestamp: pino.stdTimeFunctions.isoTime,
       // "level":"info" rather than "level":30, so the logs read without a lookup table.
       formatters: { level: (label) => ({ level: label }) },
+      hooks: { streamWrite: options.scrub ?? createScrub() },
     },
     destination,
   );

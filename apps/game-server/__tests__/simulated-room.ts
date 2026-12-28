@@ -20,10 +20,11 @@ export class SimulatedRoom extends ArenaMatchRoom {
   closed = false;
   #practice = false;
 
-  /** A room as the server creates it: it waits for players. */
-  static start(options: Partial<ArenaRoomSettings> = {}): SimulatedRoom {
+  /** A room as the server creates it: it waits for players. Bots only play if the test asks for them. */
+  static start({ bots = false, ...options }: Partial<ArenaRoomSettings> & { bots?: boolean } = {}): SimulatedRoom {
     const room = new SimulatedRoom();
-    room.onCreate({ mode: CORE_MODE, ...options });
+    void room.onCreate({ mode: CORE_MODE, ...options });
+    room.state.botsEnabled = bots;
     return room;
   }
 
@@ -52,6 +53,16 @@ export class SimulatedRoom extends ArenaMatchRoom {
     return this.rtt.get(sessionId);
   }
   override setFixedTimestep(): void {}
+  /** What the room sent to everyone, by message type. */
+  readonly sent: Array<[type: string, message: unknown]> = [];
+  override broadcast(type: unknown, message?: unknown): void {
+    this.sent.push([String(type), message]);
+  }
+  /** Replaces what bots send, by bot id. */
+  botOverride: ((id: string) => readonly unknown[]) | undefined;
+  protected override botInputs(id: string): readonly unknown[] {
+    return this.botOverride?.(id) ?? super.botInputs(id);
+  }
   protected override kick(client: Client, reason: KickReason): void {
     this.kicks.push(reason);
     if (this.removeOnKick) super.kick(client, reason);
@@ -72,14 +83,14 @@ export class SimulatedRoom extends ArenaMatchRoom {
     }
     throw new Error(`still ${this.state.phase} after ${limit} ticks`);
   }
-  join(sessionId: string) {
+  join(sessionId: string, userId = `user-${sessionId}`) {
     const ref = Object.assign(new EventEmitter(), { readyState: 3, terminate: () => undefined });
-    const client = { sessionId, ref, state: 1, reconnectionToken: "", leave: () => undefined, send: () => undefined } as unknown as Client;
+    const client = { sessionId, ref, auth: { userId, name: `Name ${sessionId}` }, state: 1, reconnectionToken: "", leave: () => undefined, send: () => undefined } as unknown as Client;
     this.onJoin(client);
     return {
       client,
       state: this.state.players.get(sessionId)!,
-      send: (msg: InputMsg) => this.messages[INPUT_MESSAGE].handler(client, msg, undefined as never),
+      send: (msg: InputMsg) => this.messages[INPUT_MESSAGE](client, msg),
     };
   }
 }
