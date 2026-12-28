@@ -1,9 +1,10 @@
 import { resolveCollisions } from "./collision.js";
 import { applyActions, hurtPlayer } from "./combat.js";
 import { ARENA_HEIGHT, ARENA_WIDTH, MAX_HP, PLAYER_RADIUS } from "./constants.js";
+import { recordHit, withdraw } from "./match.js";
 import { movePlayer, standStill } from "./move.js";
 import { nextRandom } from "./rng.js";
-import type { ActionResult, GameState, PlayerId, PlayerInput, PlayerState } from "./types.js";
+import type { ActionResult, GameState, MatchState, PlayerId, PlayerInput, PlayerState } from "./types.js";
 
 /**
  * A new, empty arena. The seed is wrapped to a 32-bit integer (`seed | 0`), the
@@ -11,7 +12,7 @@ import type { ActionResult, GameState, PlayerId, PlayerInput, PlayerState } from
  * fraction) still gives one fixed sequence (R85-03).
  */
 export function createState(seed: number): GameState {
-  return { tick: 0, rng: { seed: seed | 0 }, players: [] };
+  return { tick: 0, rng: { seed: seed | 0 }, players: [], match: null };
 }
 
 /** A player at full HP, at rest, with every ability ready. */
@@ -50,10 +51,14 @@ export function addPlayer(state: GameState, id: PlayerId): GameState {
   return { ...state, rng, players };
 }
 
-/** Removes a player. Removing an unknown id returns the state unchanged. */
+/**
+ * Removes a player. Removing an unknown id returns the state unchanged. During a
+ * match it counts as their elimination, credited to nobody, and they keep their
+ * place in the standings.
+ */
 export function removePlayer(state: GameState, id: PlayerId): GameState {
   if (!state.players.some((p) => p.id === id)) return state;
-  return { ...state, players: state.players.filter((p) => p.id !== id) };
+  return { ...state, players: state.players.filter((p) => p.id !== id), match: withdraw(state.match, id, state.tick) };
 }
 
 /** A new state, and what became of the actions of each player whose input was applied. */
@@ -88,7 +93,12 @@ export function stepWithActions(state: GameState, inputs?: ReadonlyMap<PlayerId,
     const input = inputs?.get(player.id);
     return input ? applyInput(player, input, tick, actions) : standStill(player);
   });
-  return { state: { tick, rng, players }, actions };
+  return { state: { ...state, tick, rng, players }, actions };
+}
+
+/** Lets one tick pass in which nothing happens: nobody moves or is pushed, and the RNG stays. For a match that is over. */
+export function idleTick(state: GameState): GameState {
+  return { ...state, tick: state.tick + 1, players: state.players.map(standStill) };
 }
 
 /**
@@ -114,12 +124,21 @@ export function advancePlayerWithActions(state: GameState, id: PlayerId, input: 
   return { state: { ...state, players }, actions };
 }
 
-/** Damages one player by the rules of hurtPlayer. Pure. An unknown, dead or shielded player leaves the state unchanged. */
-export function damagePlayer(state: GameState, id: PlayerId, damage: number): GameState {
+/**
+ * Damages one player by the rules of hurtPlayer. Pure. An unknown, dead or
+ * shielded player leaves the state unchanged. During a match, the attacker is
+ * credited if this eliminates the target, even if they have died or left since.
+ */
+export function damagePlayer(state: GameState, id: PlayerId, damage: number, attackerId: PlayerId | null = null): GameState {
   const target = state.players.find((p) => p.id === id);
   if (!target) return state;
   const hurt = hurtPlayer(target, damage, state.tick);
-  return hurt === target ? state : { ...state, players: state.players.map((p) => (p === target ? hurt : p)) };
+  if (hurt === target) return state;
+  return {
+    ...state,
+    players: state.players.map((p) => (p === target ? hurt : p)),
+    match: recordHit(state.match, hurt, attackerId, state.tick),
+  };
 }
 
 function applyInput(player: PlayerState, input: PlayerInput, tick: number, actions: Map<PlayerId, ActionResult>): PlayerState {
@@ -158,38 +177,74 @@ function isLongMove(from: PlayerState, to: PlayerState): boolean {
  * Stable hash of a state, used by the determinism test. It starts with the
  * tick and the RNG state (`tick:seed`, the Sprint 0 hash, unchanged for an
  * empty arena) and then adds an FNV-1a hash of every player's id and the exact
- * bits of their numbers (combat fields included), so a difference in the last bit of a position changes it.
+ * bits of their numbers (combat fields included), so a difference in the last bit
+ * of a position changes it. A third part covers the match, if there is one.
  */
 export function hashState(state: GameState): string {
-  const head = `${state.tick}:${state.rng.seed >>> 0}`;
-  if (state.players.length === 0) return head;
-  return `${head}:${hashPlayers(state.players)}`;
+  let hash = `${state.tick}:${state.rng.seed >>> 0}`;
+  if (state.players.length > 0) {
+    const players = new Fnv1a();
+    for (const player of state.players) {
+      players.text(player.id);
+      players.numbers(hashedNumbers(player));
+    }
+    hash += `:${players.digest()}`;
+  }
+  if (state.match) hash += `:${hashMatch(state.match)}`;
+  return hash;
 }
 
-const FNV_OFFSET = 0x811c9dc5;
-const FNV_PRIME = 0x01000193;
+function hashMatch({ startTick, zone, participants, pickups, respawns, nextPickupId, end }: MatchState): string {
+  const hash = new Fnv1a();
+  hash.numbers([startTick, zone.x, zone.y, zone.radius, nextPickupId, end?.tick ?? -1]);
+  hash.text(end?.reason ?? "");
+  // The lengths keep two different splits of the same values apart.
+  hash.numbers([participants.length, pickups.length, respawns.length]);
+  for (const p of participants) {
+    hash.text(p.id);
+    hash.numbers([p.eliminations, p.eliminatedAt ?? -1, p.lastHitAt]);
+    hash.text(p.lastHitBy ?? "");
+  }
+  for (const { id, kind, x, y } of pickups) {
+    hash.text(kind);
+    hash.numbers([id, x, y]);
+  }
+  for (const { kind, at } of respawns) {
+    hash.text(kind);
+    hash.numbers([at]);
+  }
+  return hash.digest();
+}
 
-function hashPlayers(players: readonly PlayerState[]): string {
+class Fnv1a {
   // Little-endian on purpose, so the hash is the same on any CPU.
-  const view = new DataView(new ArrayBuffer(8));
-  let hash = FNV_OFFSET;
-  const byte = (value: number) => {
-    hash = Math.imul(hash ^ (value & 0xff), FNV_PRIME);
-  };
-  for (const player of players) {
-    view.setUint32(0, player.id.length, true);
-    for (let i = 0; i < 4; i++) byte(view.getUint8(i));
-    for (let i = 0; i < player.id.length; i++) {
-      const code = player.id.charCodeAt(i);
-      byte(code);
-      byte(code >>> 8);
-    }
-    for (const value of hashedNumbers(player)) {
-      view.setFloat64(0, value, true);
-      for (let i = 0; i < 8; i++) byte(view.getUint8(i));
+  readonly #view = new DataView(new ArrayBuffer(8));
+  #hash = 0x811c9dc5;
+
+  text(value: string): void {
+    this.#view.setUint32(0, value.length, true);
+    for (let i = 0; i < 4; i++) this.#byte(this.#view.getUint8(i));
+    for (let i = 0; i < value.length; i++) {
+      const code = value.charCodeAt(i);
+      this.#byte(code);
+      this.#byte(code >>> 8);
     }
   }
-  return (hash >>> 0).toString(16).padStart(8, "0");
+
+  numbers(values: readonly number[]): void {
+    for (const value of values) {
+      this.#view.setFloat64(0, value, true);
+      for (let i = 0; i < 8; i++) this.#byte(this.#view.getUint8(i));
+    }
+  }
+
+  digest(): string {
+    return (this.#hash >>> 0).toString(16).padStart(8, "0");
+  }
+
+  #byte(value: number): void {
+    this.#hash = Math.imul(this.#hash ^ (value & 0xff), 0x01000193);
+  }
 }
 
 function hashedNumbers(p: PlayerState): number[] {

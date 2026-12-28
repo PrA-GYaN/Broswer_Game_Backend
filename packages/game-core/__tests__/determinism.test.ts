@@ -12,12 +12,19 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  LASER_DAMAGE,
+  MATCH_TICKS,
   addPlayer,
+  checkMatchEnd,
   createState,
+  damagePlayer,
   hashState,
   nextRandom,
   removePlayer,
+  standings,
+  startMatch,
   step,
+  updateMatch,
   type GameState,
   type PlayerInput,
   type RngState,
@@ -100,5 +107,63 @@ describe(`determinism on Node ${process.version} (S1-T07)`, () => {
       b = step(b);
     }
     expect(hashState(a)).toBe(hashState(b));
+  });
+});
+
+/**
+ * A whole match with the rules of Sprint 4. GOLDEN_HASH above has none, so it did
+ * not change with them; this hash pins zone, pickups, credit and the end.
+ */
+describe("determinism of a match (R40-01-00)", () => {
+  const GOLDEN_MATCH_HASH = "4562:1636083440:a9b8339b:c5a4fed5";
+
+  function playMatch(seed: number, onTick?: (state: GameState) => void): GameState {
+    let state = createState(seed);
+    let script: RngState = { seed: 99 };
+    const draw = () => {
+      const [value, next] = nextRandom(script);
+      script = next;
+      return value;
+    };
+    for (const id of PLAYERS) state = addPlayer(state, id);
+    state = startMatch(state);
+    const held = new Map<string, PlayerInput>();
+    for (let t = 1; t <= MATCH_TICKS && !state.match!.end; t++) {
+      if (t % 15 === 1) {
+        for (const { id, x, y } of state.players) {
+          // Mostly towards the centre, so that some players outlive the shrinking zone.
+          const axis = (offset: number) => (draw() < 0.3 ? Math.floor(draw() * 3) - 1 : Math.sign(offset));
+          held.set(id, { move: { x: axis(800 - x), y: axis(450 - y) }, aim: 0, actions: Math.floor(draw() * 8) });
+        }
+      }
+      state = step(state, held);
+      if (t % 200 === 0) {
+        const pick = () => PLAYERS[Math.floor(draw() * PLAYERS.length)]!;
+        state = damagePlayer(state, pick(), LASER_DAMAGE, pick());
+      }
+      if (t === 2_500) state = removePlayer(state, "p4");
+      state = checkMatchEnd(updateMatch(state));
+      onTick?.(state);
+    }
+    return state;
+  }
+
+  it("gives identical states, scores and placements for the same seed and inputs", () => {
+    const first: string[] = [];
+    const second: string[] = [];
+    const a = playMatch(SEED, (s) => first.push(hashState(s)));
+    const b = playMatch(SEED, (s) => second.push(hashState(s)));
+    expect(second).toEqual(first);
+    expect(standings(b)).toEqual(standings(a));
+    expect(a.match!.end).not.toBeNull();
+    expect(a.match!.nextPickupId).toBeGreaterThan(6); // pickups were collected and replaced
+  });
+
+  it("matches the hash recorded from earlier runs", () => {
+    expect(hashState(playMatch(SEED))).toBe(GOLDEN_MATCH_HASH);
+  });
+
+  it("diverges for a different seed", () => {
+    expect(hashState(playMatch(SEED + 1))).not.toBe(hashState(playMatch(SEED)));
   });
 });

@@ -19,8 +19,11 @@ import { CORE_MODE } from "./arenaJoin.js";
  *    message size and rate, and holds a dropped player's slot.
  * 3: Sprint 3 combat: the server acts on InputMsg.actions and viewTick, and
  *    PlayerState carries HP, alive, shield, cooldowns and the current dash.
+ * 4: Sprint 4 match rules: rooms go through phases, inputs only count while
+ *    `playing`, and ArenaState carries the phase, match id, map, zone, pickups
+ *    and scores. A room refuses new players once its match has started.
  */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** Join options for this client's protocol version. */
 export function arenaJoinOptions(mode: GameMode = CORE_MODE): ArenaJoinOptions {
@@ -37,6 +40,7 @@ export function protocolMismatchMessage(clientVersion: unknown): string {
 export {
   ARENA_ROOM,
   CORE_MODE,
+  MATCH_STARTED_CODE,
   PROTOCOL_MISMATCH_CODE,
   arenaJoinOptionsSchema,
   gameModeSchema,
@@ -48,10 +52,20 @@ export { PING_MESSAGE, PONG_MESSAGE, pingMsgSchema, pongMsgSchema, type PingMsg,
 export { MAX_MESSAGES_PER_SECOND, MAX_MESSAGE_BYTES, RECONNECTION_WINDOW_S } from "./limits.js";
 export {
   ArenaState,
+  MATCH_PHASES,
+  PICKUP_KINDS,
+  PickupState,
   PlayerState,
+  ScoreState,
+  ZoneState,
   arenaStateSchema,
+  pickupStateSchema,
   playerStateSchema,
+  scoreStateSchema,
+  zoneStateSchema,
   type ArenaStateSnapshot,
+  type MatchPhase,
+  type PickupKind,
   type PlayerStateSnapshot,
 } from "./arenaState.js";
 

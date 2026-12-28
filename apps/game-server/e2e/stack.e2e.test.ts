@@ -12,10 +12,13 @@ import {
   CORE_MODE,
   HELLO_ROOM,
   INPUT_MESSAGE,
+  PING_MESSAGE,
+  PONG_MESSAGE,
   PROTOCOL_MISMATCH_CODE,
   PROTOCOL_VERSION,
   arenaJoinOptions,
   arenaStateSchema,
+  type ArenaStateSnapshot,
 } from "@pragyan0000/arena-protocol";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
@@ -31,6 +34,13 @@ const GAME_SERVER_HTTP = GAME_SERVER_WS.replace(/^ws/, "http");
  */
 async function leave(...rooms: Array<{ leave(): Promise<unknown> }>): Promise<void> {
   await Promise.race([Promise.all(rooms.map((r) => r.leave().catch(() => undefined))), sleep(2_000)]);
+}
+
+/** The first full state a client receives. */
+async function stateOf(room: { state: unknown }): Promise<ArenaStateSnapshot> {
+  const read = () => arenaStateSchema.safeParse((room.state as { toJSON?(): unknown } | undefined)?.toJSON?.());
+  await expect.poll(() => read().data?.mode).toBeTruthy();
+  return read().data!;
 }
 
 describe("game server stack", () => {
@@ -59,7 +69,7 @@ describe("game server stack", () => {
 });
 
 describe("arena room through RedisPresence + RedisDriver (S1)", () => {
-  it("puts two clients with the same mode in one room, moves a player by input, and syncs serverTick", { timeout: 15_000 }, async () => {
+  it("puts two clients with the same mode in one room, moves a player by input, and syncs serverTick", { timeout: 40_000 }, async () => {
     // A mode of its own, so rooms left by other runs can't interfere.
     const mode = `e2e-${Date.now().toString(36)}`;
     const a = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
@@ -76,6 +86,8 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
       await expect.poll(() => Object.keys(arenaStateSchema.parse(b.state.toJSON()).players).length).toBe(2);
       await expect.poll(serverTick).toBeGreaterThan(tick0 + 10);
 
+      // Players can only move once the match has started: 10 s of waiting and a 5 s countdown.
+      await expect.poll(() => arenaStateSchema.parse(b.state.toJSON()).phase, { timeout: 25_000 }).toBe("playing");
       const me = () => arenaStateSchema.parse(b.state.toJSON()).players[a.sessionId]!;
       const x0 = me().x;
       const dir = x0 < 800 ? 1 : -1;
@@ -85,6 +97,61 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
       expect(me().x).not.toBe(x0);
     } finally {
       await leave(a, b, other);
+    }
+  });
+
+  // With the real 10 s wait, 5 s countdown and 10 s of results, so this takes most of a minute.
+  // Against production (E2E_GAME_SERVER_URL) it is a check, not the round between humans of R80-10-00.
+  it("plays a full match between two clients, from the first join until the room is gone (S4)", { timeout: 120_000 }, async () => {
+    const mode = `e2e-match-${Date.now().toString(36)}`;
+    const a = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
+    const b = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
+    for (const room of [a, b]) room.onMessage(PING_MESSAGE, ({ id }: { id: number }) => room.send(PONG_MESSAGE, { id }));
+    const closed = Promise.all([a, b].map((room) => new Promise<number>((resolve) => room.onLeave((code) => resolve(code)))));
+    try {
+      const phases: string[] = [];
+      let last = await stateOf(a);
+      const watch = (state: ArenaStateSnapshot) => {
+        last = state;
+        if (phases.at(-1) !== state.phase) phases.push(state.phase);
+      };
+      watch(last);
+      a.onStateChange(() => watch(arenaStateSchema.parse(a.state.toJSON())));
+      await expect.poll(() => last.phase, { timeout: 25_000 }).toBe("playing");
+      const { matchId } = last;
+      expect(matchId).not.toBe("");
+
+      // A newcomer with the same mode gets a room of their own.
+      const late = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
+      expect(late.roomId).not.toBe(a.roomId);
+      await leave(late);
+
+      // a walks up to b and shoots until b is out.
+      for (let seq = 1; last.phase === "playing" && seq < 1_500; seq++) {
+        const [me, target] = [last.players[a.sessionId]!, last.players[b.sessionId]!];
+        const [dx, dy] = [target.x - me.x, target.y - me.y];
+        const axis = (d: number) => (Math.abs(d) < 10 ? 0 : d > 0 ? 1 : -1);
+        const near = Math.hypot(dx, dy) < 200;
+        const move = near ? { x: 0, y: 0 } : { x: axis(dx), y: axis(dy) };
+        a.send(INPUT_MESSAGE, { seq, move, aim: Math.atan2(dy, dx), actions: near ? 1 : 0, viewTick: last.serverTick });
+        await sleep(1000 / 30);
+      }
+      expect(last.phase).toBe("ended");
+      const endedAt = performance.now();
+      expect(last.matchId).toBe(matchId);
+      expect(last.scores[a.sessionId]).toMatchObject({ eliminations: 1, placement: 1 });
+      expect(last.scores[b.sessionId]).toMatchObject({ eliminations: 0, placement: 2 });
+
+      // Through Render's proxy the close may never reach the client, so ask the matchmaker too.
+      const gone = async () => {
+        while (await new Client(GAME_SERVER_WS).joinById(a.roomId, arenaJoinOptions(mode)).then(() => true, (e: Error) => !/not found/.test(e.message))) await sleep(500);
+      };
+      await Promise.race([closed, gone()]);
+      expect(performance.now() - endedAt).toBeGreaterThan(9_000);
+      expect(performance.now() - endedAt).toBeLessThan(15_000);
+      expect(phases.slice(0, 4)).toEqual(["waiting", "countdown", "playing", "ended"]);
+    } finally {
+      await leave(a, b);
     }
   });
 

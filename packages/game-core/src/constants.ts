@@ -58,3 +58,43 @@ export const DASH_COOLDOWN_TICKS = 90;
 export const SHIELD_TICKS = 30;
 /** Ticks from one accepted shield to the next (so it includes the shielded time): 5 s. */
 export const SHIELD_COOLDOWN_TICKS = 150;
+
+// --- Match rules ----------------------------------------------------------------
+// Provisional too (Q-01, ADR-011), except where the comment names the SRS.
+
+/** The only map: the whole arena, with no obstacles. The id is stored with every match, so never reuse it for another layout. */
+export const ARENA_MAP = { id: "arena-01", width: ARENA_WIDTH, height: ARENA_HEIGHT } as const;
+
+/** Length of a match: 3 minutes (SRS §3). */
+export const MATCH_TICKS = 180 * TICK_RATE;
+
+/** The safe zone shrinks this often: every 30 s (SRS §3). */
+export const ZONE_SHRINK_INTERVAL_TICKS = 30 * TICK_RATE;
+/**
+ * Radius of the safe zone from the start of the match and after each shrink. It
+ * is a circle around the centre of the arena. The first one covers every corner,
+ * and the last one stays until the end.
+ */
+export const ZONE_RADII = [920, 700, 520, 360, 220, 100] as const;
+/**
+ * HP a player outside the zone loses each tick: 30 per second. A whole number, as
+ * HP is sent as one. No shrink moves the edge by more than 220 units, so running
+ * back in costs at most about 22 HP.
+ */
+export const ZONE_DAMAGE_PER_TICK = 1;
+
+/** Every pickup is a circle of this radius. A player collects it by touching it. */
+export const PICKUP_RADIUS = 15;
+/** The pickups a match starts with. A collected one comes back somewhere else. */
+export const MATCH_PICKUPS = ["health", "health", "health", "cooldown_reset", "cooldown_reset"] as const;
+/** Ticks from collecting a pickup to its replacement: 10 s. */
+export const PICKUP_RESPAWN_TICKS = 10 * TICK_RATE;
+/** HP a health pickup restores, up to MAX_HP. */
+export const HEALTH_PICKUP_HP = 40;
+
+/** Points for each elimination (SRS §3). */
+export const ELIMINATION_SCORE = 100;
+/** Survival bonus: points for each full second survived, so at most 180. */
+export const SURVIVAL_SCORE_PER_SECOND = 1;
+/** Bonus for the only player left alive at the end. */
+export const LAST_STANDING_SCORE = 100;

@@ -62,26 +62,38 @@ interface ClientSocket {
 const SOCKET_CLOSED = 3;
 
 export abstract class ArenaRoom<T extends RoomOptions = RoomOptions> extends Room<T> {
-  #log?: Logger;
+  #log: Logger | undefined;
+  #matchId: string | null = null;
   readonly #kicked = new WeakSet<Client>();
 
   /**
-   * This room's logger. Every line carries roomName, roomId and matchId (a
-   * null placeholder until match records arrive in S4). Created on first use,
-   * once Colyseus has assigned the room id.
+   * This room's logger. Every line carries roomName, roomId and matchId (null
+   * until a match starts, and always in rooms without matches). Created on first
+   * use, once Colyseus has assigned the room id.
    */
   protected get log(): Logger {
-    this.#log ??= rootLogger().child({ roomName: this.roomName, roomId: this.roomId, matchId: null });
+    this.#log ??= rootLogger().child({ roomName: this.roomName, roomId: this.roomId, matchId: this.#matchId });
     return this.#log;
+  }
+
+  /** From here on, log lines and Sentry events carry this match id. */
+  protected setMatchId(matchId: string): void {
+    this.#matchId = matchId;
+    this.#log = undefined;
   }
 
   override onUncaughtException(error: RoomException, methodName: RoomMethodName): void {
     // A ServerError is a deliberate rejection sent to the client (for example
     // a failed onAuth), not a bug.
     if (error.cause instanceof ServerError) return;
-    this.log.error({ err: error.cause ?? error, roomMethod: methodName }, `room ${methodName} failed`);
+    this.report(error, methodName);
+  }
+
+  /** Logs an error and sends it to Sentry. Colyseus' own hooks get here through onUncaughtException. */
+  protected report(error: Error, roomMethod: string): void {
+    this.log.error({ err: error.cause ?? error, roomMethod }, `room ${roomMethod} failed`);
     Sentry.withScope((scope) => {
-      scope.setTags({ roomName: this.roomName, roomId: this.roomId, roomMethod: methodName });
+      scope.setTags({ roomName: this.roomName, roomId: this.roomId, roomMethod, ...(this.#matchId ? { matchId: this.#matchId } : {}) });
       Sentry.captureException(error);
     });
   }

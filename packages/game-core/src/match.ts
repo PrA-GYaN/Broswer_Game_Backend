@@ -1,0 +1,160 @@
+/**
+ * Match rules (Sprint 4, ADR-011): the zone's damage, pickups, who is credited
+ * with an elimination, scores, placements and the end. Pure functions; time is
+ * counted in ticks from the start of the match.
+ *
+ * The game server calls startMatch once, then updateMatch and checkMatchEnd at
+ * the end of every tick. The browser client needs none of them.
+ */
+import { loseHp } from "./combat.js";
+import {
+  ELIMINATION_SCORE,
+  LAST_STANDING_SCORE,
+  MATCH_TICKS,
+  MATCH_PICKUPS,
+  PICKUP_RESPAWN_TICKS,
+  SURVIVAL_SCORE_PER_SECOND,
+  TICK_RATE,
+  ZONE_DAMAGE_PER_TICK,
+} from "./constants.js";
+import { applyPickup, collectorOf, randomPickupPlace } from "./pickups.js";
+import type { GameState, MatchState, Participant, Pickup, PickupKind, PlayerId, PlayerState, Standing } from "./types.js";
+import { isOutsideZone, zoneAt } from "./zone.js";
+
+/** Starts a match between the players in the state. The next tick is the first one played. */
+export function startMatch(state: GameState): GameState {
+  const participants = state.players.map(({ id }): Participant => ({ id, eliminations: 0, eliminatedAt: null, lastHitBy: null, lastHitAt: 0 }));
+  const match: MatchState = { startTick: state.tick, zone: zoneAt(0), participants, pickups: [], respawns: [], nextPickupId: 1, end: null };
+  return spawnPickups({ ...state, match }, match, MATCH_PICKUPS);
+}
+
+/**
+ * Step 6 of the server tick: the zone shrinks and hurts, then pickups are
+ * collected and replaced. Without a running match it changes nothing.
+ */
+export function updateMatch(state: GameState): GameState {
+  if (!state.match || state.match.end) return state;
+  const match = { ...state.match, zone: zoneAt(state.tick - state.match.startTick) };
+  return respawnPickups(collectPickups(applyZoneDamage({ ...state, match }, match)));
+}
+
+/** Step 8 of the server tick: ends the match when one player or none is left, or time is up. It can only end once. */
+export function checkMatchEnd(state: GameState): GameState {
+  const { tick, match } = state;
+  if (!match || match.end) return state;
+  const reason = remaining(match) <= 1 ? "elimination" : tick - match.startTick >= MATCH_TICKS ? "time" : undefined;
+  return reason ? { ...state, match: { ...match, end: { tick, reason } } } : state;
+}
+
+/**
+ * Every participant's score, and once the match is over their placement, sorted
+ * by id. Until then the score is what they have so far.
+ *
+ * Players still in the running rank above the others and are ordered by score.
+ * The others are ordered by how long they lasted. Equal players share a
+ * placement, and the next one is skipped (1, 1, 3).
+ */
+export function standings({ tick, match }: GameState): Standing[] {
+  if (!match) return [];
+  const now = match.end?.tick ?? tick;
+  const soleSurvivor = match.end !== null && remaining(match) === 1;
+  const scored = match.participants.map((p) => {
+    const survivedTicks = (p.eliminatedAt ?? now) - match.startTick;
+    const score =
+      p.eliminations * ELIMINATION_SCORE +
+      Math.floor(survivedTicks / TICK_RATE) * SURVIVAL_SCORE_PER_SECOND +
+      (soleSurvivor && p.eliminatedAt === null ? LAST_STANDING_SCORE : 0);
+    return { id: p.id, eliminations: p.eliminations, score, eliminatedAt: p.eliminatedAt };
+  });
+  type Scored = (typeof scored)[number];
+  const isAhead = (a: Scored, b: Scored) => {
+    if (a.eliminatedAt === null) return b.eliminatedAt !== null || a.score > b.score;
+    return b.eliminatedAt !== null && a.eliminatedAt > b.eliminatedAt;
+  };
+  return scored.map((own) => ({
+    id: own.id,
+    eliminations: own.eliminations,
+    score: own.score,
+    placement: match.end ? 1 + scored.filter((other) => isAhead(other, own)).length : 0,
+  }));
+}
+
+/** Notes who damaged a player at `tick`, and credits them if `hurt` is dead now. */
+export function recordHit(match: MatchState | null, hurt: PlayerState, attackerId: PlayerId | null, tick: number): MatchState | null {
+  if (!match) return null;
+  if (!hurt.alive) return eliminate(match, hurt.id, attackerId, tick);
+  return { ...match, participants: match.participants.map((p) => (p.id === hurt.id ? { ...p, lastHitBy: attackerId, lastHitAt: tick } : p)) };
+}
+
+/** A player left after `tick`. They are out from the next tick on, unless they already were or the match is over. */
+export function withdraw(match: MatchState | null, id: PlayerId, tick: number): MatchState | null {
+  return match && !match.end ? eliminate(match, id, null, tick + 1) : match;
+}
+
+function eliminate(match: MatchState, victimId: PlayerId, creditedId: PlayerId | null, tick: number): MatchState {
+  if (match.participants.some((p) => p.id === victimId && p.eliminatedAt !== null)) return match;
+  return {
+    ...match,
+    participants: match.participants.map((p) => {
+      if (p.id === victimId) return { ...p, eliminatedAt: tick };
+      return p.id === creditedId ? { ...p, eliminations: p.eliminations + 1 } : p;
+    }),
+  };
+}
+
+function remaining(match: MatchState): number {
+  return match.participants.filter((p) => p.eliminatedAt === null).length;
+}
+
+/**
+ * Hurts everyone outside the zone, shielded or not. If that finishes a player who
+ * was also shot in this tick, the shooter gets the credit: the zone alone didn't do it.
+ */
+function applyZoneDamage(state: GameState, before: MatchState): GameState {
+  let match = before;
+  const players = state.players.map((player) => {
+    if (!player.alive || !isOutsideZone(match.zone, player)) return player;
+    const hurt = loseHp(player, ZONE_DAMAGE_PER_TICK);
+    if (!hurt.alive) {
+      const shot = match.participants.find((p) => p.id === player.id && p.lastHitAt === state.tick);
+      match = eliminate(match, player.id, shot?.lastHitBy ?? null, state.tick);
+    }
+    return hurt;
+  });
+  return { ...state, players, match };
+}
+
+function collectPickups(state: GameState): GameState {
+  const match = state.match!;
+  let players = state.players;
+  const left: Pickup[] = [];
+  const respawns = [...match.respawns];
+  for (const pickup of match.pickups) {
+    const collector = collectorOf(pickup, players);
+    if (!collector) {
+      left.push(pickup);
+      continue;
+    }
+    players = players.map((p) => (p === collector ? applyPickup(p, pickup.kind, state.tick) : p));
+    respawns.push({ kind: pickup.kind, at: state.tick + PICKUP_RESPAWN_TICKS });
+  }
+  return { ...state, players, match: { ...match, pickups: left, respawns } };
+}
+
+function respawnPickups(state: GameState): GameState {
+  const match = state.match!;
+  const due = match.respawns.filter(({ at }) => at <= state.tick);
+  const respawns = match.respawns.filter(({ at }) => at > state.tick);
+  return spawnPickups(state, { ...match, respawns }, due.map(({ kind }) => kind));
+}
+
+/** Puts new pickups at random places inside the current zone. */
+function spawnPickups(state: GameState, match: MatchState, kinds: readonly PickupKind[]): GameState {
+  let { rng } = state;
+  const spawned = kinds.map((kind, i): Pickup => {
+    const [place, next] = randomPickupPlace(rng, match.zone);
+    rng = next;
+    return { id: match.nextPickupId + i, kind, ...place };
+  });
+  return { ...state, rng, match: { ...match, pickups: [...match.pickups, ...spawned], nextPickupId: match.nextPickupId + kinds.length } };
+}

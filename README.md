@@ -4,7 +4,7 @@ The server side of Project Arena, a real-time multiplayer browser arena game: th
 
 The website and browser game client live in the frontend repository, [Broswer_Game_Frontend](https://github.com/PrA-GYaN/Broswer_Game_Frontend).
 
-**Status:** Sprint 3 (M2/M3, server side): laser, dash and shield with lag compensation, on top of input credits, message limits, RTT and reconnection.
+**Status:** Sprint 4 (M3, server side): complete 3-minute matches with a shrinking safe zone, pickups, scores and placements, on top of combat with lag compensation, input credits, message limits and reconnection.
 
 > **Hosting note:** the game server was originally planned for Fly.io. It is hosted on Render's free plan until real users arrive, and then moves to Fly.io. Until then, production runs a single instance and deploys can cut a running match short (see Deployment).
 
@@ -36,8 +36,8 @@ If a required variable is missing, the server exits and names it:
 | Command | What it does |
 |---|---|
 | `pnpm lint` / `pnpm type-check` | ESLint and `tsc` across every package |
-| `pnpm test` | Unit tests (includes the determinism test; `game-core` also checks 100 % coverage of movement and collisions) |
-| `pnpm test:integration` | Colyseus room tests (`@colyseus/testing`): tick and patch rates, server authority, version check, matchmaking, logs, Sentry |
+| `pnpm test` | Unit tests (includes the determinism test; `game-core` also checks 100 % coverage of movement, collisions, combat and the match rules) |
+| `pnpm test:integration` | Colyseus room tests (`@colyseus/testing`): tick and patch rates, server authority, version check, matchmaking, room lifecycle, logs, Sentry |
 | `pnpm test:determinism` | Determinism test only |
 | `pnpm test:db` | Database harness with Testcontainers (needs Docker) |
 | `pnpm e2e` | End-to-end tests against the running stack (Docker Compose services plus the game server on :2567) |
@@ -53,16 +53,17 @@ If a required variable is missing, the server exits and names it:
 - **Version check:** the join options carry `protocolVersion`. A client built against another `PROTOCOL_VERSION` is refused with code `426` and a message asking the player to refresh; no room is created or joined.
 - **Authority:** the room runs `game-core`'s `step` once per 33.3 ms tick (30 Hz) and sends the `ArenaState` schema at 20 Hz; `serverTick` changes every tick, so every patch carries it. Clients only send `input` messages (`InputMsg`, a strict Zod schema). An invalid message disconnects the client, and no message can set a position. Inputs that arrive faster than the tick rate wait in a queue of 10 and are applied one per tick, in `seq` order.
 - **Combat:** `game-core` judges FIRE, DASH and SHIELD (alive, fire rate, cooldowns) and the server applies all damage. A shot is tested against where the targets were at the shooter's `viewTick`, at most `min(300 ms, smoothed RTT + INTERP_DELAY + 2 ticks)` ago. The provisional balance values are in `packages/game-core/src/constants.ts`.
+- **Match:** a room plays one match and is then disposed: `waiting` (up to 10 s, at least 2 players) → `filling` (nothing yet) → `countdown` (5 s, then the room locks) → `playing` (3 minutes, or until one player is left) → `ended` (results for 10 s). Players can only move and act while `playing`. `ArenaState` carries the phase, the safe zone, the pickups and everyone's score and placement. Each match has a UUIDv7 id. The rules are in `packages/game-core/src/match.ts`, and their numbers are provisional.
 - **Determinism:** `game-core` is pure. ESLint (`@arena/config/eslint/game-core`) fails on `Math.random`, `Date`, `performance`, Node modules and globals, DOM globals and dynamic `import()` in `packages/game-core/src`, and its build has no Node or DOM types. `pnpm test:determinism` replays a scripted match and compares its state hash with one recorded from earlier runs.
-- **Logs:** one JSON line per event (Pino), tagged with `service` and `release` (the git SHA). Room lines carry `roomId` and `matchId`, player lines `sessionId` and `userId`; `matchId` and `userId` are `null` until match records (S4) and game tokens (S5). Set `LOG_LEVEL` to change the level (default `info`).
+- **Logs:** one JSON line per event (Pino), tagged with `service` and `release` (the git SHA). Room lines carry `roomId` and `matchId`, player lines `sessionId` and `userId`; `matchId` is `null` until the match starts, and `userId` until game tokens exist (S5). Set `LOG_LEVEL` to change the level (default `info`).
 
 ### Releasing `protocol` and `game-core`
 
 Bump the version in the package's `package.json` on `main`, then push a tag; `release.yml` publishes it to npm:
 
 ```bash
-git tag arena-protocol-v0.4.0 && git push origin arena-protocol-v0.4.0
-git tag arena-game-core-v0.4.0 && git push origin arena-game-core-v0.4.0
+git tag arena-protocol-v0.5.0 && git push origin arena-protocol-v0.5.0
+git tag arena-game-core-v0.5.0 && git push origin arena-game-core-v0.5.0
 ```
 
 ## Repository layout (SRS §6, backend part)

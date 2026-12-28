@@ -122,7 +122,7 @@ describe("arena room timing (S1-T11)", () => {
 
 describe("combat over the network (S3)", () => {
   it("sends every client the combat state, in the shape of the protocol", async () => {
-    const [a, b] = [await join(), await join()];
+    const [a, b] = [await join(arenaJoinOptions(), "arena-probe"), await join(arenaJoinOptions(), "arena-probe")];
     await b.waitForInitialState();
     const seenByB = () => arenaStateSchema.parse(b.state.toJSON()).players[a.sessionId];
     await expect.poll(() => seenByB()?.hp).toBe(MAX_HP);
@@ -246,7 +246,7 @@ describe("matchmaking by mode (S1-T13)", () => {
 });
 
 describe("structured logs and Sentry (S1-T14)", () => {
-  it("logs room and player lifecycle as JSON carrying roomId, with matchId and userId placeholders", async () => {
+  it("logs room and player lifecycle as JSON carrying roomId, a null matchId before the match starts, and a userId placeholder", async () => {
     const client = await join();
     await client.leave();
     await expect.poll(() => logs.map((l) => l.msg)).toContain("player left");

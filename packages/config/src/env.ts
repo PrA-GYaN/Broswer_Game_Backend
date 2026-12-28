@@ -45,6 +45,8 @@ export const gameServerEnvSchema = z.object({
   LOG_LEVEL: optionalString().pipe(z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).optional()),
   /** Interpolation delay of the clients in ms; part of the limit on lag compensation (SRS §7.6). */
   INTERP_DELAY: z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().nonnegative().default(DEFAULT_INTERP_DELAY_MS)),
+  /** Where this server runs; recorded with every match. See regionFrom. */
+  REGION: optionalString(),
   /** Mirror of fly.toml `kill_timeout`, so the process knows its drain budget (R85-04). */
   KILL_TIMEOUT_S: optionalString(),
   // Injected by Render at runtime: the git SHA of the running deploy.
@@ -55,6 +57,11 @@ export const gameServerEnvSchema = z.object({
   FLY_APP_NAME: optionalString(),
 });
 export type GameServerEnv = z.infer<typeof gameServerEnvSchema>;
+
+/** The region this server runs in: REGION, else the one Fly.io injects, else "local". */
+export function regionFrom(env: Pick<GameServerEnv, "REGION" | "FLY_REGION">): string {
+  return env.REGION ?? env.FLY_REGION ?? "local";
+}
 
 export class EnvValidationError extends Error {
   readonly problems: ReadonlyArray<{ variable: string; message: string }>;

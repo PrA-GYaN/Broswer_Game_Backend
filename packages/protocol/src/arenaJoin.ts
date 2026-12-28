@@ -36,3 +36,9 @@ export type ArenaJoinOptions = z.infer<typeof arenaJoinOptionsSchema>;
  * server's (HTTP 426 Upgrade Required). The client should ask for a refresh.
  */
 export const PROTOCOL_MISMATCH_CODE = 426;
+
+/**
+ * Error code for a client that got a seat before the match started but connected
+ * after it (HTTP 409 Conflict). Joining again finds another room.
+ */
+export const MATCH_STARTED_CODE = 409;

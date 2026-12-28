@@ -4,9 +4,21 @@ import type { ColyseusTestServer } from "@colyseus/testing";
 import type { InputMsg } from "@pragyan0000/arena-protocol";
 import { rejectionCounts, type RejectionReason } from "../src/rejections.js";
 import { ArenaMatchRoom } from "../src/rooms/ArenaMatchRoom.js";
+import { MatchLifecycle } from "../src/rooms/MatchLifecycle.js";
 
-/** Records, for every tick that applied inputs, each player's lastProcessedSeq. */
+/**
+ * A room for testing connections, movement and combat over real sockets: players
+ * can join and act at any time, and there is no zone, pickup, score or end.
+ * Records, for every tick that applied inputs, each player's lastProcessedSeq.
+ */
 export class ProbeArenaRoom extends ArenaMatchRoom {
+  override onCreate(options: unknown): void {
+    super.onCreate(options);
+    this.lifecycle.enter("playing", 0);
+  }
+  protected override get acceptsPlayers(): boolean {
+    return true;
+  }
   readonly applied: number[] = [];
   protected override tick(): void {
     const before = new Map<string, number>();
@@ -14,6 +26,11 @@ export class ProbeArenaRoom extends ArenaMatchRoom {
     super.tick();
     for (const [id, p] of this.state.players) if (p.lastProcessedSeq !== before.get(id)) this.applied.push(p.lastProcessedSeq);
   }
+}
+
+/** The production room with shorter waits: 1 s for players, a 1 s countdown and 1 s of results. */
+export class QuickArenaRoom extends ArenaMatchRoom {
+  protected override readonly lifecycle = new MatchLifecycle({ waiting: 30, countdown: 30, ended: 30 });
 }
 
 export type TestClient = Awaited<ReturnType<ColyseusTestServer["sdk"]["joinOrCreate"]>>;

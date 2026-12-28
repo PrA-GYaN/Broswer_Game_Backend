@@ -11,24 +11,37 @@ export {
   ACTION_FIRE,
   ACTION_SHIELD,
   ARENA_HEIGHT,
+  ARENA_MAP,
   ARENA_WIDTH,
   COLLISION_ITERATIONS,
   DASH_COOLDOWN_TICKS,
   DASH_SPEED,
   DASH_TICKS,
+  ELIMINATION_SCORE,
   FIRE_INTERVAL_TICKS,
+  HEALTH_PICKUP_HP,
   LASER_DAMAGE,
   LASER_RANGE,
+  LAST_STANDING_SCORE,
+  MATCH_TICKS,
   MAX_HP,
+  MATCH_PICKUPS,
+  PICKUP_RADIUS,
+  PICKUP_RESPAWN_TICKS,
   PLAYER_RADIUS,
   PLAYER_SPEED,
   SHIELD_COOLDOWN_TICKS,
   SHIELD_TICKS,
+  SURVIVAL_SCORE_PER_SECOND,
   TICK_MS,
   TICK_RATE,
+  ZONE_DAMAGE_PER_TICK,
+  ZONE_RADII,
+  ZONE_SHRINK_INTERVAL_TICKS,
 } from "./constants.js";
 export { applyActions, castLaser, hitboxOf, hurtPlayer, isShielded } from "./combat.js";
 export { resolveCollisions } from "./collision.js";
+export { checkMatchEnd, standings, startMatch, updateMatch } from "./match.js";
 export { movePlayer } from "./move.js";
 export { nextRandom, type RngState } from "./rng.js";
 export {
@@ -39,9 +52,26 @@ export {
   createState,
   damagePlayer,
   hashState,
+  idleTick,
   removePlayer,
   step,
   stepWithActions,
   type TickResult,
 } from "./simulation.js";
-export type { ActionResult, GameState, Hitbox, MoveVector, PlayerId, PlayerInput, PlayerState } from "./types.js";
+export { isOutsideZone, nextZoneShrink, zoneAt } from "./zone.js";
+export type {
+  ActionResult,
+  GameState,
+  Hitbox,
+  MatchEndReason,
+  MatchState,
+  MoveVector,
+  Participant,
+  Pickup,
+  PickupKind,
+  PlayerId,
+  PlayerInput,
+  PlayerState,
+  Standing,
+  Zone,
+} from "./types.js";

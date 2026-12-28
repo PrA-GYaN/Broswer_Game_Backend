@@ -48,7 +48,7 @@ describe("seeded RNG in the game state (S1-T03)", () => {
 
   it("keeps the Sprint 0 behaviour of step and hashState for an empty arena", () => {
     const after = step(createState(7));
-    expect(after).toEqual({ tick: 1, rng: nextRandom({ seed: 7 })[1], players: [] });
+    expect(after).toEqual({ tick: 1, rng: nextRandom({ seed: 7 })[1], players: [], match: null });
     expect(hashState(after)).toBe(`1:${after.rng.seed >>> 0}`);
   });
 });

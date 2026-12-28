@@ -84,7 +84,7 @@ describe("PositionHistory (S3-T05)", () => {
 
 /** Players in the simulated room who can be walked into position and made to fire. */
 function setup(ids: string[], options: { interpDelayMs?: number } = {}) {
-  const room = SimulatedRoom.start(options);
+  const room = SimulatedRoom.practice(options);
   const players = new Map(ids.map((id) => [id, { ...room.join(id), seq: 0 }]));
   const get = (id: string) => players.get(id)!;
   const send = (id: string, extra: Partial<InputMsg> = {}) =>

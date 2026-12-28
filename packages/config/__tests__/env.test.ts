@@ -3,6 +3,7 @@ import {
   EnvValidationError,
   gameServerEnvSchema,
   parseEnv,
+  regionFrom,
   resolveDrainBudget,
 } from "../src/env.js";
 
@@ -57,6 +58,18 @@ describe("INTERP_DELAY (S3-T06)", () => {
 
   it.each(["-1", "fast", "Infinity"])("rejects %s", (value) => {
     expect(() => parse(value)).toThrow(/INTERP_DELAY/);
+  });
+});
+
+describe("REGION (S4-T12)", () => {
+  const region = (vars: Record<string, string>) =>
+    regionFrom(parseEnv(gameServerEnvSchema, "game-server", { REDIS_URL: "redis://localhost:6379", DATABASE_URL: "postgres://arena@localhost/arena", ...vars }));
+
+  it("wins over Fly's own variable, and falls back to local when unset or empty", () => {
+    expect(region({ REGION: "singapore", FLY_REGION: "syd" })).toBe("singapore");
+    expect(region({ FLY_REGION: "syd" })).toBe("syd");
+    expect(region({ REGION: "" })).toBe("local");
+    expect(region({})).toBe("local");
   });
 });
 

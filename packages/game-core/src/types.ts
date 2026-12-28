@@ -68,4 +68,61 @@ export interface GameState {
   readonly rng: RngState;
   /** Sorted by id, so every pass over the players runs in the same order. */
   readonly players: readonly PlayerState[];
+  /** Null until startMatch. Without a match there is no zone, no pickup and no score. */
+  readonly match: MatchState | null;
+}
+
+/** The safe zone: a circle. */
+export interface Zone {
+  readonly x: number;
+  readonly y: number;
+  readonly radius: number;
+}
+
+export type PickupKind = "health" | "cooldown_reset";
+
+export interface Pickup {
+  /** Unique within the match. */
+  readonly id: number;
+  readonly kind: PickupKind;
+  readonly x: number;
+  readonly y: number;
+}
+
+/** One player who was there when the match started. Kept to the end, whether or not they stay. */
+export interface Participant {
+  readonly id: PlayerId;
+  readonly eliminations: number;
+  /** The tick they died or left in. Null while they are still in the running. */
+  readonly eliminatedAt: number | null;
+  /** The last player whose damage they took, and when. */
+  readonly lastHitBy: PlayerId | null;
+  readonly lastHitAt: number;
+}
+
+/** `elimination`: at most one player was left. `time`: MATCH_TICKS passed. */
+export type MatchEndReason = "elimination" | "time";
+
+export interface MatchState {
+  /** The match's time is counted from here: the first tick played is startTick + 1. */
+  readonly startTick: number;
+  readonly zone: Zone;
+  /** Sorted by id. */
+  readonly participants: readonly Participant[];
+  /** Sorted by id, oldest first. */
+  readonly pickups: readonly Pickup[];
+  /** Collected pickups that will be replaced, soonest first. */
+  readonly respawns: ReadonlyArray<{ readonly kind: PickupKind; readonly at: number }>;
+  readonly nextPickupId: number;
+  /** Null while the match is running. Nothing about the match changes after it is set. */
+  readonly end: { readonly tick: number; readonly reason: MatchEndReason } | null;
+}
+
+/** One participant's result. */
+export interface Standing {
+  readonly id: PlayerId;
+  readonly eliminations: number;
+  readonly score: number;
+  /** 1 is the best. Equal players share a placement. 0 until the match is over. */
+  readonly placement: number;
 }
