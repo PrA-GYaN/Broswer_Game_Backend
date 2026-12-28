@@ -137,7 +137,7 @@ export function damagePlayer(state: GameState, id: PlayerId, damage: number, att
   return {
     ...state,
     players: state.players.map((p) => (p === target ? hurt : p)),
-    match: recordHit(state.match, hurt, attackerId, state.tick),
+    match: recordHit(state.match, target, hurt, attackerId, state.tick),
   };
 }
 
@@ -202,7 +202,7 @@ function hashMatch({ startTick, zone, participants, pickups, respawns, nextPicku
   hash.numbers([participants.length, pickups.length, respawns.length]);
   for (const p of participants) {
     hash.text(p.id);
-    hash.numbers([p.eliminations, p.eliminatedAt ?? -1, p.lastHitAt]);
+    hash.numbers([p.eliminations, p.deaths, p.damageDealt, p.eliminatedAt ?? -1, p.lastHitAt]);
     hash.text(p.lastHitBy ?? "");
   }
   for (const { id, kind, x, y } of pickups) {

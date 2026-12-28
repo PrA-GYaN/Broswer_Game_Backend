@@ -5,6 +5,7 @@ import type { InputMsg } from "@pragyan0000/arena-protocol";
 import { rejectionCounts, type RejectionReason } from "../src/rejections.js";
 import { ArenaMatchRoom } from "../src/rooms/ArenaMatchRoom.js";
 import { MatchLifecycle } from "../src/rooms/MatchLifecycle.js";
+import { PrivateArenaRoom } from "../src/rooms/PrivateArenaRoom.js";
 
 /**
  * A room for testing connections, movement and combat over real sockets: players
@@ -13,7 +14,7 @@ import { MatchLifecycle } from "../src/rooms/MatchLifecycle.js";
  */
 export class ProbeArenaRoom extends ArenaMatchRoom {
   override onCreate(options: unknown): void {
-    super.onCreate(options);
+    void super.onCreate(options);
     this.lifecycle.enter("playing", 0);
   }
   protected override get acceptsPlayers(): boolean {
@@ -28,9 +29,25 @@ export class ProbeArenaRoom extends ArenaMatchRoom {
   }
 }
 
-/** The production room with shorter waits: 1 s for players, a 1 s countdown and 1 s of results. */
-export class QuickArenaRoom extends ArenaMatchRoom {
-  protected override readonly lifecycle = new MatchLifecycle({ waiting: 30, countdown: 30, ended: 30 });
+const QUICK_PHASES = { waiting: 30, countdown: 30, waitingAlone: 30, countdownAlone: 30, ended: 30 };
+
+/** The production room without bots, for matches in which every participant is a client of the test. */
+export class HumansOnlyRoom extends ArenaMatchRoom {
+  override onCreate(options: unknown): void {
+    void super.onCreate(options);
+    this.state.botsEnabled = false;
+  }
+}
+/** The same with shorter waits: 1 s for players, a 1 s countdown and 1 s of results. */
+export class QuickArenaRoom extends HumansOnlyRoom {
+  protected override lifecycle = new MatchLifecycle(QUICK_PHASES);
+}
+/** The production room, bots included, with the shorter waits. */
+export class QuickBotRoom extends ArenaMatchRoom {
+  protected override lifecycle = new MatchLifecycle(QUICK_PHASES);
+}
+export class QuickPrivateRoom extends PrivateArenaRoom {
+  protected override lifecycle = new MatchLifecycle(QUICK_PHASES);
 }
 
 export type TestClient = Awaited<ReturnType<ColyseusTestServer["sdk"]["joinOrCreate"]>>;

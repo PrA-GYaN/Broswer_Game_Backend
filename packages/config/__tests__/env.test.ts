@@ -2,17 +2,29 @@ import { describe, expect, it } from "vitest";
 import {
   EnvValidationError,
   gameServerEnvSchema,
+  gameServerStartupSchema,
   parseEnv,
   regionFrom,
   resolveDrainBudget,
 } from "../src/env.js";
 
+// Not real keys, only the right shape.
+const PUBLIC = `MCowBQYDK2VwAyEA${"A".repeat(43)}=`;
+const PRIVATE = `MC4CAQAwBQYDK2VwBCIEI${"B".repeat(43)}`;
+const valid = {
+  REDIS_URL: "redis://localhost:6379",
+  DATABASE_URL: "postgres://arena@localhost/arena",
+  BETTER_AUTH_SECRET: "s".repeat(32),
+  BETTER_AUTH_URL: "http://localhost:2567",
+  GAME_TOKEN_PRIVATE_KEY: PRIVATE,
+  GAME_TOKEN_KID: "k1",
+  GAME_TOKEN_PUBLIC_KEYS: JSON.stringify({ k1: PUBLIC }),
+  ALLOWED_ORIGINS: "http://localhost:3000",
+};
+
 describe("parseEnv", () => {
   it("applies defaults for a valid game-server env", () => {
-    const env = parseEnv(gameServerEnvSchema, "game-server", {
-      REDIS_URL: "redis://localhost:6379",
-      DATABASE_URL: "postgres://arena:arena@localhost:5432/arena",
-    });
+    const env = parseEnv(gameServerEnvSchema, "game-server", valid);
     expect(env.PORT).toBe(2567);
     expect(env.NODE_ENV).toBe("development");
   });
@@ -31,7 +43,7 @@ describe("parseEnv", () => {
 });
 
 describe("SENTRY_DSN", () => {
-  const base = { REDIS_URL: "redis://localhost:6379", DATABASE_URL: "postgres://arena@localhost/arena" };
+  const base = valid;
 
   it("is optional, and an empty value counts as unset", () => {
     expect(parseEnv(gameServerEnvSchema, "game-server", { ...base, SENTRY_DSN: "" }).SENTRY_DSN).toBeUndefined();
@@ -46,7 +58,7 @@ describe("SENTRY_DSN", () => {
 
 describe("INTERP_DELAY (S3-T06)", () => {
   const parse = (INTERP_DELAY?: string) =>
-    parseEnv(gameServerEnvSchema, "game-server", { REDIS_URL: "redis://localhost:6379", DATABASE_URL: "postgres://arena@localhost/arena", INTERP_DELAY })
+    parseEnv(gameServerEnvSchema, "game-server", { ...valid, INTERP_DELAY })
       .INTERP_DELAY;
 
   it("defaults to 120 ms, also when empty, and takes any non-negative number", () => {
@@ -63,7 +75,7 @@ describe("INTERP_DELAY (S3-T06)", () => {
 
 describe("REGION (S4-T12)", () => {
   const region = (vars: Record<string, string>) =>
-    regionFrom(parseEnv(gameServerEnvSchema, "game-server", { REDIS_URL: "redis://localhost:6379", DATABASE_URL: "postgres://arena@localhost/arena", ...vars }));
+    regionFrom(parseEnv(gameServerEnvSchema, "game-server", { ...valid, ...vars }));
 
   it("wins over Fly's own variable, and falls back to local when unset or empty", () => {
     expect(region({ REGION: "singapore", FLY_REGION: "syd" })).toBe("singapore");
@@ -74,7 +86,7 @@ describe("REGION (S4-T12)", () => {
 });
 
 describe("LOG_LEVEL", () => {
-  const base = { REDIS_URL: "redis://localhost:6379", DATABASE_URL: "postgres://arena@localhost/arena" };
+  const base = valid;
 
   it("is optional, and an empty value counts as unset", () => {
     expect(parseEnv(gameServerEnvSchema, "game-server", base).LOG_LEVEL).toBeUndefined();
@@ -98,5 +110,47 @@ describe("resolveDrainBudget (R85-04)", () => {
   });
   it("falls back when unset", () => {
     expect(resolveDrainBudget(undefined).seconds).toBe(5);
+  });
+});
+
+describe("access settings (S5)", () => {
+  const parse = (vars: Record<string, string> = {}) => parseEnv(gameServerStartupSchema, "game-server", { ...valid, ...vars });
+
+  it("requires every variable that access control needs", () => {
+    for (const name of ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "GAME_TOKEN_PRIVATE_KEY", "GAME_TOKEN_KID", "GAME_TOKEN_PUBLIC_KEYS", "ALLOWED_ORIGINS"]) {
+      expect(() => parse({ [name]: "" })).toThrow(new RegExp(`${name}: is required`));
+    }
+  });
+
+  it("reads keys as PEM, with real or written line breaks, or as the base64 body", () => {
+    const pem = (body: string, kind: string, eol: string) => [`-----BEGIN ${kind} KEY-----`, body, `-----END ${kind} KEY-----`, ""].join(eol);
+    for (const eol of ["\n", "\\n"]) {
+      const env = parse({ GAME_TOKEN_PRIVATE_KEY: pem(PRIVATE, "PRIVATE", eol), GAME_TOKEN_PUBLIC_KEYS: JSON.stringify({ k1: pem(PUBLIC, "PUBLIC", eol) }) });
+      expect([env.GAME_TOKEN_PRIVATE_KEY, env.GAME_TOKEN_PUBLIC_KEYS]).toEqual([PRIVATE, { k1: PUBLIC }]);
+    }
+  });
+
+  it("needs the current key among the public ones, and never repeats a wrong value", () => {
+    expect(() => parse({ GAME_TOKEN_KID: "k2" })).toThrow(/GAME_TOKEN_KID/);
+    for (const bad of [PRIVATE, "[]", "{}", JSON.stringify([PRIVATE]), JSON.stringify({ k1: "short" })]) {
+      expect(() => parse({ GAME_TOKEN_PUBLIC_KEYS: bad })).toThrow(expect.not.objectContaining({ message: expect.stringContaining(PRIVATE) }));
+    }
+  });
+
+  it("takes whole origins only", () => {
+    expect(parse({ ALLOWED_ORIGINS: "https://a.example, http://localhost:3000" }).ALLOWED_ORIGINS).toEqual(["https://a.example", "http://localhost:3000"]);
+    for (const bad of ["*", "https://a.example/", "a.example", "https://a.example/play"]) expect(() => parse({ ALLOWED_ORIGINS: bad })).toThrow(/ALLOWED_ORIGINS/);
+  });
+
+  it("wants both halves of an OAuth app, or neither", () => {
+    expect(parse().GOOGLE_CLIENT_ID).toBeUndefined();
+    expect(() => parse({ GITHUB_CLIENT_ID: "id" })).toThrow(/GITHUB_CLIENT_SECRET: is required when/);
+    expect(parse({ GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "secret" }).GITHUB_CLIENT_ID).toBe("id");
+  });
+
+  it("has defaults for the limits and the bots, and rejects nonsense", () => {
+    expect(parse()).toMatchObject({ RATE_LIMIT_API_PER_MIN: 120, RATE_LIMIT_JOIN_PER_MIN: 30, BOT_DIFFICULTY: "normal", GAME_TOKEN_AUDIENCE: "game" });
+    expect(() => parse({ RATE_LIMIT_API_PER_MIN: "0" })).toThrow(/RATE_LIMIT_API_PER_MIN/);
+    expect(() => parse({ BOT_DIFFICULTY: "insane" })).toThrow(/BOT_DIFFICULTY/);
   });
 });

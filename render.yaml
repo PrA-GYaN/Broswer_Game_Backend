@@ -2,7 +2,10 @@
 #
 # First time: Render dashboard → New → Blueprint → pick this repository.
 # Render reads this file and asks for the values marked `sync: false`.
-# After that, every push to main deploys once CI passes (autoDeployTrigger).
+# After that, every push to main deploys once CI passes (autoDeployTrigger). CI also
+# migrates the production database on main, so a failed migration stops the deploy.
+# Values marked `sync: false` that are added here later must be set by hand in the
+# dashboard: Render only asks for them when the service is created.
 #
 # Free plan limits (render.com/docs/free): 0.1 CPU / 512 MB, 750 instance
 # hours per workspace per month (one always-on service uses 720-744), sleeps
@@ -51,6 +54,28 @@ services:
       - key: DATABASE_URL          # Supabase session pooler, port 5432.
         sync: false
       - key: REDIS_URL             # Upstash, rediss://
+        sync: false
+      - key: BETTER_AUTH_SECRET    # This and the GAME_TOKEN_* values: pnpm keys:new
+        sync: false
+      - key: BETTER_AUTH_URL       # The website: it forwards /api/* to this server, so sign-in cookies are its own.
+        value: https://web-woad-tau-42.vercel.app
+      - key: GAME_TOKEN_PRIVATE_KEY
+        sync: false
+      - key: GAME_TOKEN_KID
+        sync: false
+      - key: GAME_TOKEN_PUBLIC_KEYS
+        sync: false
+      - key: ALLOWED_ORIGINS
+        value: https://web-woad-tau-42.vercel.app
+      - key: CLIENT_IP_HEADER      # Set by Cloudflare, which is in front of every Render service.
+        value: cf-connecting-ip
+      - key: GOOGLE_CLIENT_ID      # Sign-in with Google and GitHub. Without them only guests can play.
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
         sync: false
       - key: SENTRY_DSN            # Sentry → Project settings → Client Keys. Events are
         sync: false                # tagged with RENDER_GIT_COMMIT, which Render sets.

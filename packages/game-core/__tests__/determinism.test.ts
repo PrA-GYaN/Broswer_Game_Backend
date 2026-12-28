@@ -115,7 +115,7 @@ describe(`determinism on Node ${process.version} (S1-T07)`, () => {
  * not change with them; this hash pins zone, pickups, credit and the end.
  */
 describe("determinism of a match (R40-01-00)", () => {
-  const GOLDEN_MATCH_HASH = "4562:1636083440:a9b8339b:c5a4fed5";
+  const GOLDEN_MATCH_HASH = "4562:1636083440:a9b8339b:fa50e958";
 
   function playMatch(seed: number, onTick?: (state: GameState) => void): GameState {
     let state = createState(seed);

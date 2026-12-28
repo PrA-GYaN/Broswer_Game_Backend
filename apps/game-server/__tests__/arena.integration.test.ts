@@ -24,6 +24,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { createTransport, defineRooms } from "../src/app.js";
 import { createLogger, setRootLogger } from "../src/logger.js";
 import { ArenaMatchRoom, INVALID_JOIN_OPTIONS_CODE, MAX_INPUTS_PER_TICK, MAX_PLAYERS, PATCH_MS } from "../src/rooms/ArenaMatchRoom.js";
+import { tokenFor, useTestAccess } from "./access-helpers.js";
 import { ProbeArenaRoom, block, input } from "./helpers.js";
 
 /** An arena room whose tick throws, to check tick errors reach Sentry with the release. */
@@ -46,6 +47,7 @@ const RELEASE = "0123456789abcdef0123456789abcdef01234567";
 let colyseus: ColyseusTestServer;
 
 beforeAll(async () => {
+  useTestAccess();
   setRootLogger(createLogger({ level: "info", release: RELEASE }, { write: (line: string) => void logs.push(JSON.parse(line)) }));
   const server = new Server({ greet: false, transport: createTransport() });
   defineRooms(server);
@@ -75,7 +77,10 @@ afterAll(async () => {
   await Sentry.close();
 });
 
-const join = (options: object = arenaJoinOptions(), roomName = ARENA_ROOM) => colyseus.sdk.joinOrCreate(roomName, options);
+async function join(options: object = arenaJoinOptions(), roomName = ARENA_ROOM, userId?: string) {
+  colyseus.sdk.auth.token = await tokenFor(userId);
+  return colyseus.sdk.joinOrCreate(roomName, options);
+}
 
 describe("arena room timing (S1-T11)", () => {
   it("runs the simulation once per 33.3 ms tick: 30 ticks per second", { timeout: 10_000 }, async () => {
@@ -246,14 +251,14 @@ describe("matchmaking by mode (S1-T13)", () => {
 });
 
 describe("structured logs and Sentry (S1-T14)", () => {
-  it("logs room and player lifecycle as JSON carrying roomId, a null matchId before the match starts, and a userId placeholder", async () => {
-    const client = await join();
+  it("logs room and player lifecycle as JSON carrying roomId, a null matchId before the match starts, and the userId of the token", async () => {
+    const client = await join(arenaJoinOptions(), ARENA_ROOM, "user-logged");
     await client.leave();
     await expect.poll(() => logs.map((l) => l.msg)).toContain("player left");
     const tags = { service: "game-server", release: RELEASE, roomName: ARENA_ROOM, roomId: client.roomId, matchId: null };
     expect(logs).toContainEqual(expect.objectContaining({ ...tags, level: "info", msg: "arena room created", mode: CORE_MODE }));
-    expect(logs).toContainEqual(expect.objectContaining({ ...tags, msg: "player joined", sessionId: client.sessionId, userId: null }));
-    expect(logs).toContainEqual(expect.objectContaining({ ...tags, msg: "player left", sessionId: client.sessionId, userId: null }));
+    expect(logs).toContainEqual(expect.objectContaining({ ...tags, msg: "player joined", sessionId: client.sessionId, userId: "user-logged" }));
+    expect(logs).toContainEqual(expect.objectContaining({ ...tags, msg: "player left", sessionId: client.sessionId, userId: "user-logged" }));
     for (const line of logs) expect(typeof line.time).toBe("string");
   });
 

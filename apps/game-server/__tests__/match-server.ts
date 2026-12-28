@@ -7,10 +7,14 @@ import { PING_MESSAGE, PONG_MESSAGE, arenaJoinOptions, arenaStateSchema, type Ar
 import { createTransport, defineRooms } from "../src/app.js";
 import { createLogger, setRootLogger } from "../src/logger.js";
 import type { ArenaMatchRoom } from "../src/rooms/ArenaMatchRoom.js";
-import { QuickArenaRoom, startProxy, type TestClient } from "./helpers.js";
+import { tokenFor, useTestAccess } from "./access-helpers.js";
+import { HumansOnlyRoom, QuickArenaRoom, QuickBotRoom, QuickPrivateRoom, startProxy, type TestClient } from "./helpers.js";
 
 export const QUICK = "arena-quick";
-const SETTINGS = { interpDelayMs: 120, region: "test-region", serverVersion: "abc123" };
+export const QUICK_BOTS = "arena-quick-bots";
+export const QUICK_PRIVATE = "arena-quick-private";
+export const HUMANS_ONLY = "arena-humans";
+const SETTINGS = { interpDelayMs: 120, region: "test-region", serverVersion: "abc123", botDifficulty: "normal" as const };
 
 export const answerPings = (client: TestClient) => client.onMessage(PING_MESSAGE, ({ id }: { id: number }) => client.send(PONG_MESSAGE, { id }));
 export const seenBy = (client: TestClient): ArenaStateSnapshot => arenaStateSchema.parse((client.state as { toJSON(): unknown }).toJSON());
@@ -30,15 +34,23 @@ export function matchServer(port: number, logs: Array<Record<string, unknown>>) 
   let colyseus: ColyseusTestServer;
   let proxy: Awaited<ReturnType<typeof startProxy>>;
   let sdk: ColyseusSDK;
+  let access: ReturnType<typeof useTestAccess>;
   return {
     get sdk() {
       return sdk;
     },
+    get access() {
+      return access;
+    },
     async start(): Promise<void> {
+      access = useTestAccess();
       setRootLogger(createLogger({}, { write: (line: string) => void logs.push(JSON.parse(line)) }));
       const server = new Server({ greet: false, transport: createTransport() });
       defineRooms(server, SETTINGS);
       server.define(QUICK, QuickArenaRoom, SETTINGS).filterBy(["mode"]);
+      server.define(QUICK_BOTS, QuickBotRoom, SETTINGS).filterBy(["mode"]);
+      server.define(QUICK_PRIVATE, QuickPrivateRoom, SETTINGS);
+      server.define(HUMANS_ONLY, HumansOnlyRoom, SETTINGS).filterBy(["mode"]);
       await server.listen(port);
       colyseus = new ColyseusTestServer(server);
       proxy = await startProxy(port);
@@ -51,7 +63,8 @@ export function matchServer(port: number, logs: Array<Record<string, unknown>>) 
       proxy.close();
       await colyseus.shutdown();
     },
-    async join(roomName = QUICK): Promise<TestClient> {
+    async join(roomName = QUICK, userId?: string): Promise<TestClient> {
+      sdk.auth.token = await tokenFor(userId);
       const client: TestClient = await sdk.joinOrCreate(roomName, arenaJoinOptions());
       answerPings(client);
       await client.waitForInitialState();

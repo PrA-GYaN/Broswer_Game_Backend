@@ -8,6 +8,6 @@
     "src",
     "__tests__",
     "e2e",
-    "spike"
+    "scripts"
   ]
 }

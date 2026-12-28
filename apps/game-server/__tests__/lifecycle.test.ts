@@ -1,7 +1,8 @@
 /**
  * Sprint 4 in the real room, driven tick by tick: phases and their exact timing,
  * the lock, match identity, zone, pickups and credit in the tick pipeline, the end
- * and the results. Over real sockets: lifecycle.integration.test.ts.
+ * and the results. Over real sockets: lifecycle.integration.test.ts. These rooms
+ * have no bots: bots.test.ts covers those.
  */
 import type * as Crypto from "node:crypto";
 import {
@@ -25,7 +26,7 @@ import { CORE_MODE, MATCH_STARTED_CODE, arenaStateSchema, type InputMsg, type Ma
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger, setRootLogger } from "../src/logger.js";
 import { MAX_PLAYERS } from "../src/rooms/ArenaMatchRoom.js";
-import { MIN_PLAYERS, MatchLifecycle, PHASE_TICKS } from "../src/rooms/MatchLifecycle.js";
+import { MIN_PLAYERS_WITHOUT_BOTS, MatchLifecycle, PHASE_TICKS } from "../src/rooms/MatchLifecycle.js";
 import { SimulatedRoom } from "./simulated-room.js";
 
 // Every room gets the same seed, so the spawns and pickups are the same in every run.
@@ -107,16 +108,17 @@ function playing(ids: string[]) {
 
 describe("waiting (R30-02-00, R80-05-00)", () => {
   it("lasts exactly 10 s from the first join, and passes through filling", () => {
-    expect(PHASE_TICKS).toEqual({ waiting: 300, countdown: 150, ended: 300 });
+    expect(PHASE_TICKS).toEqual({ waiting: 300, countdown: 150, waitingAlone: 150, countdownAlone: 90, ended: 300 });
     const { room, join } = game([]);
     room.runTicks(1_000); // nobody here: the wait has not begun
     expect(room.state).toMatchObject({ phase: "waiting", phaseEndsAt: 0 });
     join("a");
-    expect(room.state.phaseEndsAt).toBe(1_000 + 300);
     room.runTicks(200);
+    expect(room.state.phaseEndsAt).toBe(0); // no end in sight without a second player
     join("b"); // doesn't restart the wait
+    room.runTicks(1);
     expect(room.state.phaseEndsAt).toBe(1_300);
-    expect(room.runUntil("countdown")).toBe(100);
+    expect(room.runUntil("countdown")).toBe(99);
     expect(phaseLog()).toEqual(["filling", "countdown"]);
   });
 
@@ -263,7 +265,7 @@ describe("the match record (R30-08-00)", () => {
     for (const line of logs.slice(0, started)) expect(line["matchId"]).toBeNull();
     for (const line of logs.slice(started)) expect(line["matchId"]).toBe(id);
     expect(logs[started]).toMatchObject({ map: ARENA_MAP.id, mode: CORE_MODE, region: "local", serverVersion: null, players: 2 });
-    expect(logs.find((l) => l["msg"] === "match ended")).toMatchObject({ reason: expect.any(String), standings: expect.any(Array) });
+    expect(logs.find((l) => l["msg"] === "match ended")).toMatchObject({ reason: expect.any(String), participants: expect.any(Array) });
   });
 });
 
@@ -410,13 +412,13 @@ describe("a full round", () => {
 });
 
 describe("MatchLifecycle", () => {
-  it("never leaves playing by itself, and needs 2 players even in a room for one", () => {
+  it("never leaves playing by itself, and needs 2 players without bots even in a room for one", () => {
     const lifecycle = new MatchLifecycle();
-    expect(MIN_PLAYERS).toBe(2);
+    expect(MIN_PLAYERS_WITHOUT_BOTS).toBe(2);
     lifecycle.playerJoined(0);
-    expect(lifecycle.next(1e6, { slots: 1, connected: 1, capacity: 1 })).toBeUndefined();
+    expect(lifecycle.next(1e6, { slots: 1, connected: 1, capacity: 1, botsEnabled: false })).toBeUndefined();
     lifecycle.enter("playing", 10);
     expect(lifecycle.endsAt).toBe(10 + MATCH_TICKS);
-    expect(lifecycle.next(1e6, { slots: 0, connected: 0, capacity: 8 })).toBeUndefined();
+    expect(lifecycle.next(1e6, { slots: 0, connected: 0, capacity: 8, botsEnabled: true })).toBeUndefined();
   });
 });

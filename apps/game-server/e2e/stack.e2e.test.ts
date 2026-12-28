@@ -1,8 +1,8 @@
 /**
  * End-to-end tests against the running stack (S0-T06, CI-02): Postgres and Redis
  * from infra/docker-compose.yml and the built game server on :2567. They prove
- * the server is up with Redis connected and that a real client can join a room
- * through RedisPresence + RedisDriver.
+ * the server is up with Redis connected and that a real guest gets a session, a game
+ * token and a room through RedisPresence + RedisDriver.
  *
  * Start the stack first (CI does this), then run `pnpm e2e`.
  */
@@ -10,20 +10,27 @@ import { Client } from "@colyseus/sdk";
 import {
   ARENA_ROOM,
   CORE_MODE,
-  HELLO_ROOM,
+  GAME_TOKEN_REJECTED_CODE,
   INPUT_MESSAGE,
   PING_MESSAGE,
   PONG_MESSAGE,
+  PRIVATE_ARENA_ROOM,
   PROTOCOL_MISMATCH_CODE,
   PROTOCOL_VERSION,
   arenaJoinOptions,
   arenaStateSchema,
+  gameTokenResponseSchema,
+  privateHostOptions,
+  privateJoinOptions,
+  roomLookupResponseSchema,
   type ArenaStateSnapshot,
 } from "@pragyan0000/arena-protocol";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 
 const GAME_SERVER_WS = process.env.E2E_GAME_SERVER_URL ?? "ws://localhost:2567";
+/** The website the tests act as: one of the server's ALLOWED_ORIGINS. */
+const ORIGIN = process.env.E2E_ORIGIN ?? "http://localhost:3000";
 const GAME_SERVER_HTTP = GAME_SERVER_WS.replace(/^ws/, "http");
 
 /**
@@ -34,6 +41,27 @@ const GAME_SERVER_HTTP = GAME_SERVER_WS.replace(/^ws/, "http");
  */
 async function leave(...rooms: Array<{ leave(): Promise<unknown> }>): Promise<void> {
   await Promise.race([Promise.all(rooms.map((r) => r.leave().catch(() => undefined))), sleep(2_000)]);
+}
+
+const sessions = new Map<string, Promise<string>>();
+/** A guest's session token. Tests share the guests, so a run stays within the sign-in limit. */
+function sessionOf(guest: string): Promise<string> {
+  let session = sessions.get(guest);
+  if (!session) {
+    session = fetch(`${GAME_SERVER_HTTP}/api/auth/sign-in/anonymous`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json" }, body: "{}" }).then((res) => {
+      expect(res.status).toBe(200);
+      return res.headers.get("set-auth-token")!;
+    });
+    sessions.set(guest, session);
+  }
+  return session;
+}
+/** An SDK client that joins as this guest. */
+async function clientOf(guest: string): Promise<Client> {
+  const res = await fetch(`${GAME_SERVER_HTTP}/api/game-token`, { method: "POST", headers: { authorization: `Bearer ${await sessionOf(guest)}` } });
+  const client = new Client(GAME_SERVER_WS);
+  client.auth.token = gameTokenResponseSchema.parse(await res.json()).token;
+  return client;
 }
 
 /** The first full state a client receives. */
@@ -50,18 +78,6 @@ describe("game server stack", () => {
     expect(await res.json()).toMatchObject({ status: "ok", redis: true });
   });
 
-  it("lets a client join the hello room and exchange a message", { timeout: 15_000 }, async () => {
-    const client = new Client(GAME_SERVER_WS);
-    const room = await client.joinOrCreate(HELLO_ROOM);
-    try {
-      const reply = new Promise<{ reply: string }>((resolve) => room.onMessage("hello", resolve));
-      room.send("hello", { greeting: "e2e" });
-      await expect(reply).resolves.toMatchObject({ reply: "hello, e2e" });
-    } finally {
-      await leave(room);
-    }
-  });
-
   it("reports the protocol version it speaks", async () => {
     const res = await fetch(`${GAME_SERVER_HTTP}/healthz`);
     expect(await res.json()).toMatchObject({ protocolVersion: PROTOCOL_VERSION });
@@ -72,9 +88,9 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
   it("puts two clients with the same mode in one room, moves a player by input, and syncs serverTick", { timeout: 40_000 }, async () => {
     // A mode of its own, so rooms left by other runs can't interfere.
     const mode = `e2e-${Date.now().toString(36)}`;
-    const a = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
-    const b = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
-    const other = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(CORE_MODE));
+    const a = await (await clientOf("a")).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
+    const b = await (await clientOf("b")).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
+    const other = await (await clientOf("c")).joinOrCreate(ARENA_ROOM, arenaJoinOptions(CORE_MODE));
     try {
       expect(b.roomId).toBe(a.roomId);
       expect(other.roomId).not.toBe(a.roomId);
@@ -100,12 +116,37 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
     }
   });
 
+  // Against production this measures the promise to a lone visitor (R80-01-00), apart from the page load.
+  it("has a lone guest playing against bots within 15 s of signing in (S5)", { timeout: 30_000 }, async () => {
+    const start = performance.now();
+    const solo = `solo-${Date.now()}`;
+    const room = await (await clientOf(solo)).joinOrCreate(ARENA_ROOM, arenaJoinOptions(`e2e-solo-${Date.now().toString(36)}`));
+    try {
+      await expect.poll(() => arenaStateSchema.safeParse(room.state.toJSON()).data?.phase, { timeout: 20_000 }).toBe("playing");
+      expect(performance.now() - start).toBeLessThan(15_000);
+      const players = Object.values(arenaStateSchema.parse(room.state.toJSON()).players);
+      expect(players.filter((p) => p.bot && p.name.startsWith("[BOT] "))).toHaveLength(5);
+      expect(players.filter((p) => !p.bot)).toHaveLength(1);
+    } finally {
+      await leave(room);
+    }
+  });
+
+  it("lets nobody in without a game token (S5)", async () => {
+    await expect(new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions())).rejects.toMatchObject({ code: GAME_TOKEN_REJECTED_CODE });
+  });
+
   // With the real 10 s wait, 5 s countdown and 10 s of results, so this takes most of a minute.
   // Against production (E2E_GAME_SERVER_URL) it is a check, not the round between humans of R80-10-00.
-  it("plays a full match between two clients, from the first join until the room is gone (S4)", { timeout: 120_000 }, async () => {
-    const mode = `e2e-match-${Date.now().toString(36)}`;
-    const a = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
-    const b = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
+  // In a private room without bots, so that the match is over once one of the two is out.
+  it("plays a full match between two clients in a private room, from the code until the room is gone (S4, S5)", { timeout: 120_000 }, async () => {
+    const a = await (await clientOf("a")).create(PRIVATE_ARENA_ROOM, privateHostOptions(false));
+    const { roomCode } = await stateOf(a);
+    const friend = await clientOf("b");
+    const lookUp = async () => (await fetch(`${GAME_SERVER_HTTP}/api/rooms/${roomCode}`, { headers: { authorization: `Bearer ${friend.auth.token}` } })).json();
+    const { roomId } = roomLookupResponseSchema.parse(await lookUp());
+    expect(roomId).toBe(a.roomId);
+    const b = await friend.joinById(roomId, privateJoinOptions(roomCode));
     for (const room of [a, b]) room.onMessage(PING_MESSAGE, ({ id }: { id: number }) => room.send(PONG_MESSAGE, { id }));
     const closed = Promise.all([a, b].map((room) => new Promise<number>((resolve) => room.onLeave((code) => resolve(code)))));
     try {
@@ -121,10 +162,8 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
       const { matchId } = last;
       expect(matchId).not.toBe("");
 
-      // A newcomer with the same mode gets a room of their own.
-      const late = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
-      expect(late.roomId).not.toBe(a.roomId);
-      await leave(late);
+      // The match has started: the code still exists, but no longer lets anybody in.
+      expect(await lookUp()).toMatchObject({ error: "room_started" });
 
       // a walks up to b and shoots until b is out.
       for (let seq = 1; last.phase === "playing" && seq < 1_500; seq++) {
@@ -159,8 +198,8 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
   // Also run this against Render: its proxy may never pass on the close handshake (S2-T13).
   it("removes a kicked player for everyone else at once", { timeout: 15_000 }, async () => {
     const mode = `e2e-kick-${Date.now().toString(36)}`;
-    const observer = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
-    const cheat = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
+    const observer = await (await clientOf("a")).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
+    const cheat = await (await clientOf("b")).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
     try {
       const seen = () => Object.keys(arenaStateSchema.parse(observer.state.toJSON()).players);
       await expect.poll(seen).toHaveLength(2);
@@ -174,7 +213,7 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
 
   it("tells a client with another PROTOCOL_VERSION to refresh", async () => {
     await expect(
-      new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, { ...arenaJoinOptions(), protocolVersion: PROTOCOL_VERSION + 1 }),
+      (await clientOf("a")).joinOrCreate(ARENA_ROOM, { ...arenaJoinOptions(), protocolVersion: PROTOCOL_VERSION + 1 }),
     ).rejects.toMatchObject({ code: PROTOCOL_MISMATCH_CODE, message: expect.stringMatching(/refresh/) });
   });
 });

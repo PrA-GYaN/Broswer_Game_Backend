@@ -3,8 +3,7 @@
  * (SRS §6, S1-T08): message types, Zod schemas, the Colyseus state schema and
  * PROTOCOL_VERSION.
  */
-import { z } from "zod";
-import type { ArenaJoinOptions, GameMode } from "./arenaJoin.js";
+import type { ArenaJoinOptions, GameMode, PrivateHostOptions, PrivateJoinOptions } from "./arenaJoin.js";
 import { CORE_MODE } from "./arenaJoin.js";
 
 /**
@@ -22,12 +21,26 @@ import { CORE_MODE } from "./arenaJoin.js";
  * 4: Sprint 4 match rules: rooms go through phases, inputs only count while
  *    `playing`, and ArenaState carries the phase, match id, map, zone, pickups
  *    and scores. A room refuses new players once its match has started.
+ * 5: Sprint 5 bots and access: every join needs a game token, private rooms
+ *    have a room name and options of their own, ArenaState carries names, bot
+ *    labels, deaths, damage, the room code and the bot setting, and the server
+ *    sends a match summary. A lone player's match starts, with bots.
  */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** Join options for this client's protocol version. */
 export function arenaJoinOptions(mode: GameMode = CORE_MODE): ArenaJoinOptions {
   return { protocolVersion: PROTOCOL_VERSION, mode };
+}
+
+/** Options for `client.create(PRIVATE_ARENA_ROOM, ...)`. The room's code then appears in `state.roomCode`. */
+export function privateHostOptions(bots: boolean, mode: GameMode = CORE_MODE): PrivateHostOptions {
+  return { protocolVersion: PROTOCOL_VERSION, mode, bots };
+}
+
+/** Options for `client.joinById(roomId, ...)`, with the room id from GET /api/rooms/:code. */
+export function privateJoinOptions(code: string): PrivateJoinOptions {
+  return { protocolVersion: PROTOCOL_VERSION, code };
 }
 
 /** The refresh instruction a client with another PROTOCOL_VERSION receives. */
@@ -38,14 +51,23 @@ export function protocolMismatchMessage(clientVersion: unknown): string {
 }
 
 export {
+  ACCESS_UNAVAILABLE_CODE,
   ARENA_ROOM,
+  BANNED_CODE,
   CORE_MODE,
+  GAME_TOKEN_REJECTED_CODE,
   MATCH_STARTED_CODE,
+  PRIVATE_ARENA_ROOM,
   PROTOCOL_MISMATCH_CODE,
+  ROOM_CODE_REJECTED_CODE,
   arenaJoinOptionsSchema,
   gameModeSchema,
+  privateHostOptionsSchema,
+  privateJoinOptionsSchema,
   type ArenaJoinOptions,
   type GameMode,
+  type PrivateHostOptions,
+  type PrivateJoinOptions,
 } from "./arenaJoin.js";
 export { ALL_ACTIONS, Action, INPUT_MESSAGE, UINT32_MAX, inputMsgSchema, type InputMsg } from "./inputMsg.js";
 export { PING_MESSAGE, PONG_MESSAGE, pingMsgSchema, pongMsgSchema, type PingMsg, type PongMsg } from "./pingMsg.js";
@@ -68,11 +90,7 @@ export {
   type PickupKind,
   type PlayerStateSnapshot,
 } from "./arenaState.js";
-
-/** Name of the hello-world room registered by the Sprint 0 game server. */
-export const HELLO_ROOM = "hello";
-
-export const helloMessageSchema = z.strictObject({
-  greeting: z.string().max(64),
-});
-export type HelloMessage = z.infer<typeof helloMessageSchema>;
+export { ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH, ROOM_CODE_TTL_S, roomCodeSchema, roomSharePath } from "./roomCode.js";
+export { DISPLAY_NAME_MAX, DISPLAY_NAME_MIN, displayNameSchema, normalizeDisplayName } from "./displayName.js";
+export { BOT_LABEL, MATCH_SUMMARY_MESSAGE, botDisplayName, matchSummarySchema, type MatchSummary, type ParticipantSummary } from "./matchSummary.js";
+export { API_ERRORS, apiErrorSchema, gameTokenResponseSchema, roomLookupResponseSchema, type ApiError, type ApiErrorCode, type GameTokenResponse, type RoomLookupResponse } from "./api.js";
