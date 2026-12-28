@@ -8,7 +8,7 @@ import * as schema from "./schema.js";
 
 export * as schema from "./schema.js";
 export { activeBan, banUser, findUsers, recordKick, recordKickOutcome, unbanUser, type Ban, type FoundUser } from "./moderation.js";
-export { runMigrations } from "./migrations.js";
+export { countPendingMigrations, runMigrations } from "./migrations.js";
 
 export type Database = NodePgDatabase<typeof schema>;
 

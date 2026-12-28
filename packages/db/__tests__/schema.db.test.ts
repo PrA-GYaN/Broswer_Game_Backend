@@ -1,7 +1,7 @@
 /** Migrations, constraints and moderation queries on a real Postgres (S5-T10, S5-T16, S5-T17). */
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { activeBan, banUser, createDatabase, createPool, findUsers, ping, recordKick, recordKickOutcome, runMigrations, schema, unbanUser, type Database } from "../src/index.js";
+import { activeBan, banUser, createDatabase, createPool, findUsers, ping, recordKick, recordKickOutcome, countPendingMigrations, runMigrations, schema, unbanUser, type Database } from "../src/index.js";
 import { startTestPostgres, type TestService } from "../src/testing.js";
 
 let postgres: TestService;
@@ -47,6 +47,24 @@ describe("migrations", () => {
     expect(all).toMatch(/match_players USING btree \(user_id, match_id DESC.*WHERE \(user_id IS NOT NULL\)/);
     expect(all).toMatch(/player_ratings USING btree \(mode, ordinal DESC/);
     expect(all).toMatch(/bans USING btree \(user_id\)/);
+  });
+});
+
+describe("pending migrations", () => {
+  it("are counted, so that a server can refuse to start without them (R30-28-00)", async () => {
+    const fresh = await startTestPostgres();
+    try {
+      const all = await countPendingMigrations(fresh.url);
+      expect(all).toBeGreaterThan(0);
+      expect(await runMigrations(fresh.url)).toBe(all);
+      expect(await countPendingMigrations(fresh.url)).toBe(0);
+    } finally {
+      await fresh.stop();
+    }
+  });
+
+  it("can't be counted when the database doesn't answer", async () => {
+    await expect(countPendingMigrations("postgres://nobody@127.0.0.1:1/none")).rejects.toThrow();
   });
 });
 
