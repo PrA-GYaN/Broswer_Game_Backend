@@ -4,12 +4,12 @@
  * RedisPresence and RedisDriver are used from day one, even with a single
  * process (PLT-08, SRS §11): adding processes is then a config change.
  */
-import { Server, matchMaker } from "@colyseus/core";
+import { Server, matchMaker, type BeforeUpgradeHandler } from "@colyseus/core";
 import { RedisDriver } from "@colyseus/redis-driver";
 import { RedisPresence } from "@colyseus/redis-presence";
 import { WebSocketTransport } from "@colyseus/ws-transport";
-import { ARENA_ROOM, HELLO_ROOM, PROTOCOL_VERSION } from "@pragyan0000/arena-protocol";
-import type { GameServerEnv } from "@arena/config/env";
+import { ARENA_ROOM, HELLO_ROOM, MAX_MESSAGE_BYTES, PROTOCOL_VERSION } from "@pragyan0000/arena-protocol";
+import { DEFAULT_INTERP_DELAY_MS, type GameServerEnv } from "@arena/config/env";
 import * as Sentry from "@sentry/node";
 import { PROCESS_MACHINE_KEY, createFlyReplayHandler } from "./fly-routing.js";
 import { rootLogger } from "./logger.js";
@@ -28,10 +28,20 @@ export interface GameServerHandle {
  * Registers the rooms. Public arena matchmaking (S1-T13, SRS §8.3): clients
  * call joinOrCreate("arena", { mode, protocolVersion }); filterBy(["mode"])
  * puts clients with the same mode in the same room and keeps modes apart.
+ * Options given here override the client's, so a client can't set them.
  */
-export function defineRooms(server: Server): void {
+export function defineRooms(server: Server, interpDelayMs = DEFAULT_INTERP_DELAY_MS): void {
   server.define(HELLO_ROOM, HelloRoom);
-  server.define(ARENA_ROOM, ArenaMatchRoom).filterBy(["mode"]);
+  server.define(ARENA_ROOM, ArenaMatchRoom, { interpDelayMs }).filterBy(["mode"]);
+}
+
+/**
+ * The WebSocket transport, with the message size limit (S2-T08). Tests build
+ * their servers with it too, so they run under the production limit. The rate
+ * limit is applied by the rooms (ArenaRoom.guard).
+ */
+export function createTransport(beforeUpgrade?: BeforeUpgradeHandler): WebSocketTransport {
+  return new WebSocketTransport({ maxPayload: MAX_MESSAGE_BYTES, ...(beforeUpgrade ? { beforeUpgrade } : {}) });
 }
 
 export function createGameServer(env: GameServerEnv): GameServerHandle {
@@ -55,7 +65,7 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
     driver,
     publicAddress: env.GAME_SERVER_PUBLIC_ADDRESS,
     greet: false,
-    transport: new WebSocketTransport({ ...(beforeUpgrade ? { beforeUpgrade } : {}) }),
+    transport: createTransport(beforeUpgrade),
     express: (app) => {
       // Fly health check. Returns 503 while draining so the proxy stops sending
       // new connections (ADR-010, Q2).
@@ -98,7 +108,7 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
     },
   });
 
-  defineRooms(server);
+  defineRooms(server, env.INTERP_DELAY);
 
   server.onShutdown(async () => {
     state.draining = true;

@@ -7,6 +7,7 @@ import {
   TICK_MS,
   TICK_RATE,
   addPlayer,
+  advancePlayer,
   createState,
   hashState,
   nextRandom,
@@ -121,6 +122,47 @@ describe("step with players", () => {
     expect(state).toEqual(snapshot);
     expect(next).not.toBe(state);
     expect(step(state, inputs)).toEqual(next);
+  });
+});
+
+describe("advancePlayer (a second input in one tick, S2-T02)", () => {
+  /** Two players far apart, so collisions don't interfere. */
+  function pair(): GameState {
+    const state = addPlayer(addPlayer(createState(5), "a"), "b");
+    return { ...state, players: state.players.map((p, i) => ({ ...p, x: 200 + i * 600, y: 400, aim: 1 })) };
+  }
+
+  it("moves only that player by one tick, without advancing the tick or the RNG", () => {
+    const state = pair();
+    const next = advancePlayer(state, "a", right);
+    expect(next.players[0]).toMatchObject({ x: 200 + PLAYER_SPEED, y: 400, vx: PLAYER_SPEED, aim: 0.25 });
+    expect(next.players[1]).toBe(state.players[1]);
+    expect(next.tick).toBe(state.tick);
+    expect(next.rng).toBe(state.rng);
+  });
+
+  it("moves a player exactly as far as a step with the same input", () => {
+    const state = pair();
+    expect(advancePlayer(state, "a", right).players).toEqual(step(state, new Map([["a", right]])).players);
+    const twice = advancePlayer(step(state, new Map([["a", right]])), "a", right);
+    expect(twice.players[0]!.x).toBe(200 + 2 * PLAYER_SPEED);
+  });
+
+  it("applies the same collision and wall rules as step", () => {
+    let state = pair();
+    state = { ...state, players: [{ ...state.players[0]!, x: 300 }, { ...state.players[1]!, x: 350 }] };
+    const inputs = new Map([["a", right]]);
+    expect(advancePlayer(state, "a", right).players).toEqual(step(state, inputs).players);
+    state = { ...state, players: [{ ...state.players[0]!, x: ARENA_WIDTH - PLAYER_RADIUS - 5 }, { ...state.players[1]!, x: 300 }] };
+    expect(advancePlayer(state, "a", right).players[0]!.x).toBe(ARENA_WIDTH - PLAYER_RADIUS);
+  });
+
+  it("is pure, and ignores an unknown player", () => {
+    const state = deepFreeze(pair());
+    const snapshot = structuredClone(state);
+    expect(advancePlayer(state, "a", deepFreeze({ ...right }))).toEqual(advancePlayer(state, "a", right));
+    expect(state).toEqual(snapshot);
+    expect(advancePlayer(state, "ghost", right)).toBe(state);
   });
 });
 

@@ -24,6 +24,9 @@ const optionalUrl = (protocols: readonly string[]) => optionalString().pipe(url(
 
 const nodeEnv = z.enum(["development", "test", "production"]).default("development");
 
+/** How far in the past clients draw other players, in ms (SRS §7.5). */
+export const DEFAULT_INTERP_DELAY_MS = 120;
+
 /** apps/game-server (SRS §16). */
 export const gameServerEnvSchema = z.object({
   NODE_ENV: nodeEnv,
@@ -40,6 +43,8 @@ export const gameServerEnvSchema = z.object({
   SENTRY_RELEASE: optionalString(),
   /** Minimum level of the structured logs (OBS-01). Defaults to info. */
   LOG_LEVEL: optionalString().pipe(z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).optional()),
+  /** Interpolation delay of the clients in ms; part of the limit on lag compensation (SRS §7.6). */
+  INTERP_DELAY: z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().nonnegative().default(DEFAULT_INTERP_DELAY_MS)),
   /** Mirror of fly.toml `kill_timeout`, so the process knows its drain budget (R85-04). */
   KILL_TIMEOUT_S: optionalString(),
   // Injected by Render at runtime: the git SHA of the running deploy.

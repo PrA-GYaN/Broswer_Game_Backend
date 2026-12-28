@@ -8,33 +8,23 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { CloseCode, Server, matchMaker } from "@colyseus/core";
 import { ColyseusTestServer } from "@colyseus/testing";
-import { ARENA_HEIGHT, ARENA_WIDTH, PLAYER_SPEED, TICK_MS } from "@pragyan0000/arena-game-core";
+import { ARENA_HEIGHT, ARENA_WIDTH, DASH_COOLDOWN_TICKS, DASH_TICKS, MAX_HP, PLAYER_SPEED, SHIELD_TICKS, TICK_MS } from "@pragyan0000/arena-game-core";
 import {
   ARENA_ROOM,
+  Action,
   CORE_MODE,
   INPUT_MESSAGE,
   PROTOCOL_MISMATCH_CODE,
   PROTOCOL_VERSION,
   arenaJoinOptions,
   arenaStateSchema,
-  type InputMsg,
 } from "@pragyan0000/arena-protocol";
 import * as Sentry from "@sentry/node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { defineRooms } from "../src/app.js";
+import { createTransport, defineRooms } from "../src/app.js";
 import { createLogger, setRootLogger } from "../src/logger.js";
-import { ArenaMatchRoom, INVALID_JOIN_OPTIONS_CODE, MAX_PLAYERS, PATCH_MS } from "../src/rooms/ArenaMatchRoom.js";
-
-/** Records which input seq each tick applied, to check order and one-input-per-tick. */
-class ProbeArenaRoom extends ArenaMatchRoom {
-  readonly applied: number[] = [];
-  protected override tick(): void {
-    const before = new Map<string, number>();
-    for (const [id, p] of this.state.players) before.set(id, p.lastProcessedSeq);
-    super.tick();
-    for (const [id, p] of this.state.players) if (p.lastProcessedSeq !== before.get(id)) this.applied.push(p.lastProcessedSeq);
-  }
-}
+import { ArenaMatchRoom, INVALID_JOIN_OPTIONS_CODE, MAX_INPUTS_PER_TICK, MAX_PLAYERS, PATCH_MS } from "../src/rooms/ArenaMatchRoom.js";
+import { ProbeArenaRoom, block, input } from "./helpers.js";
 
 /** An arena room whose tick throws, to check tick errors reach Sentry with the release. */
 class BrokenArenaRoom extends ArenaMatchRoom {
@@ -57,7 +47,7 @@ let colyseus: ColyseusTestServer;
 
 beforeAll(async () => {
   setRootLogger(createLogger({ level: "info", release: RELEASE }, { write: (line: string) => void logs.push(JSON.parse(line)) }));
-  const server = new Server({ greet: false });
+  const server = new Server({ greet: false, transport: createTransport() });
   defineRooms(server);
   server.define("arena-probe", ProbeArenaRoom).filterBy(["mode"]);
   server.define("arena-broken", BrokenArenaRoom).filterBy(["mode"]);
@@ -86,16 +76,6 @@ afterAll(async () => {
 });
 
 const join = (options: object = arenaJoinOptions(), roomName = ARENA_ROOM) => colyseus.sdk.joinOrCreate(roomName, options);
-
-const input = (seq: number, x: -1 | 0 | 1, extra: object = {}): InputMsg => ({ seq, move: { x, y: 0 }, aim: 0, actions: 0, viewTick: 0, ...extra });
-
-/** Busy-waits, blocking the event loop like a long GC pause would. */
-function block(ms: number): void {
-  const until = performance.now() + ms;
-  while (performance.now() < until) {
-    // spin
-  }
-}
 
 describe("arena room timing (S1-T11)", () => {
   it("runs the simulation once per 33.3 ms tick: 30 ticks per second", { timeout: 10_000 }, async () => {
@@ -140,6 +120,21 @@ describe("arena room timing (S1-T11)", () => {
   });
 });
 
+describe("combat over the network (S3)", () => {
+  it("sends every client the combat state, in the shape of the protocol", async () => {
+    const [a, b] = [await join(), await join()];
+    await b.waitForInitialState();
+    const seenByB = () => arenaStateSchema.parse(b.state.toJSON()).players[a.sessionId];
+    await expect.poll(() => seenByB()?.hp).toBe(MAX_HP);
+    expect(seenByB()).toMatchObject({ alive: true, shieldUntil: 0, dashTicksLeft: 0 });
+    a.send(INPUT_MESSAGE, input(1, 1, { actions: Action.DASH | Action.SHIELD }));
+    await expect.poll(() => seenByB()?.dashTicksLeft).toBe(DASH_TICKS - 1);
+    const { shieldUntil, dashReadyAt, dashX, dashY, fireReadyAt } = seenByB()!;
+    expect(dashReadyAt - shieldUntil).toBe(DASH_COOLDOWN_TICKS - SHIELD_TICKS); // both count from the same tick
+    expect({ dashX, dashY, fireReadyAt }).toEqual({ dashX: 1, dashY: 0, fireReadyAt: 0 });
+  });
+});
+
 describe("server authority (S1-T12)", () => {
   async function joinProbe() {
     const client = await join(arenaJoinOptions(), "arena-probe");
@@ -167,12 +162,19 @@ describe("server authority (S1-T12)", () => {
     expect(room.applied).toEqual([1]);
   });
 
-  it("queues inputs sent faster than the tick rate and applies them in order, one per tick (R85-05)", async () => {
+  it("queues inputs sent faster than the tick rate and applies them in order, at most 2 per tick (S2-T02)", async () => {
     const { client, room, player, direction } = await joinProbe();
     const x0 = player.x;
     for (let seq = 1; seq <= 5; seq++) client.send(INPUT_MESSAGE, input(seq, direction));
     await expect.poll(() => player.lastProcessedSeq).toBe(5);
-    expect(room.applied).toEqual([1, 2, 3, 4, 5]);
+    // Each entry is the highest seq applied after one tick.
+    let previous = 0;
+    for (const seq of room.applied) {
+      expect(seq - previous).toBeGreaterThanOrEqual(1);
+      expect(seq - previous).toBeLessThanOrEqual(MAX_INPUTS_PER_TICK);
+      previous = seq;
+    }
+    expect(previous).toBe(5);
     expect(player.x).toBeCloseTo(x0 + direction * 5 * PLAYER_SPEED, 9);
   });
 

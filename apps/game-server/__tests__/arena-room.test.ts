@@ -42,6 +42,8 @@ describe("checkJoinOptions (S1-T10)", () => {
     const badMode = rejection({ protocolVersion: PROTOCOL_VERSION, mode: "Free For All" });
     expect(badMode.code).toBe(INVALID_JOIN_OPTIONS_CODE);
     expect(badMode.message).toMatch(/mode/);
+    // The rewind limit's INTERP_DELAY is the server's setting (R40-01-00).
+    expect(rejection({ ...arenaJoinOptions(), interpDelayMs: 10_000 }).code).toBe(INVALID_JOIN_OPTIONS_CODE);
     const extra = rejection({ ...arenaJoinOptions(), x: 10 });
     expect(extra.code).toBe(INVALID_JOIN_OPTIONS_CODE);
     expect(extra.message).toMatch(/x/);

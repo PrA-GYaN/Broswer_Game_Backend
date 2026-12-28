@@ -88,6 +88,22 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
     }
   });
 
+  // Also run this against Render: its proxy may never pass on the close handshake (S2-T13).
+  it("removes a kicked player for everyone else at once", { timeout: 15_000 }, async () => {
+    const mode = `e2e-kick-${Date.now().toString(36)}`;
+    const observer = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
+    const cheat = await new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions(mode));
+    try {
+      const seen = () => Object.keys(arenaStateSchema.parse(observer.state.toJSON()).players);
+      await expect.poll(seen).toHaveLength(2);
+      cheat.send("setPosition", { x: 0, y: 0 });
+      // 1 s, plus the time the message and the patch spend on the network.
+      await expect.poll(seen, { timeout: 2_000 }).toEqual([observer.sessionId]);
+    } finally {
+      await leave(observer, cheat);
+    }
+  });
+
   it("tells a client with another PROTOCOL_VERSION to refresh", async () => {
     await expect(
       new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, { ...arenaJoinOptions(), protocolVersion: PROTOCOL_VERSION + 1 }),

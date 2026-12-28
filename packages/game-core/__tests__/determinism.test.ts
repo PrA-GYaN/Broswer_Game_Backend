@@ -25,7 +25,7 @@ import {
 
 const SEED = 42;
 const TICKS = 3_000; // 100 s of play at 30 Hz
-const GOLDEN_HASH = "3000:1306385064:cb77d813";
+const GOLDEN_HASH = "3000:1306385064:e8146fef";
 
 const PLAYERS = ["p1", "p2", "p3", "p4", "p5", "p6"];
 

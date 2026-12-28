@@ -25,6 +25,7 @@ log.info(
     machineId: env.FLY_MACHINE_ID ?? "local",
     region: env.FLY_REGION ?? "local",
     drainBudgetS: drain.seconds,
+    interpDelayMs: env.INTERP_DELAY,
     sentry: env.SENTRY_DSN ? "on" : "off",
   },
   "game server listening",

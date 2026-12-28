@@ -1,19 +1,20 @@
 /**
- * One player's queue of validated inputs (SRS §7.2, R85-05).
+ * One player's queue of validated inputs (SRS §7.2).
  *
- * A client may send inputs faster than the server ticks. The extras wait here
- * and the room applies one per tick, in seq order, so each input moves the
- * player by exactly one tick. Inputs whose seq is not newer than the last one
- * queued (duplicates, replays) and inputs beyond `limit` are dropped and
- * counted. The input credit budget (S2) builds on this queue.
+ * A client may send inputs faster than the server applies them. The extras
+ * wait here and the room takes them in seq order as the player's credits allow
+ * (InputCredits), so each input moves the player by exactly one tick. Inputs
+ * whose seq is not newer than the last one queued (duplicates, replays) and
+ * inputs beyond `limit` are dropped and counted.
  */
 import type { InputMsg } from "@pragyan0000/arena-protocol";
 
 export type PushResult = "queued" | "stale" | "full";
 
 export class InputQueue {
-  readonly #items: InputMsg[] = [];
+  #items: InputMsg[] = [];
   #lastSeq = -1;
+  #lastTakenSeq = -1;
   readonly dropped = { stale: 0, full: 0 };
 
   constructor(readonly limit: number) {}
@@ -38,6 +39,18 @@ export class InputQueue {
 
   /** The oldest queued input, removed from the queue. */
   next(): InputMsg | undefined {
-    return this.#items.shift();
+    const input = this.#items.shift();
+    if (input) this.#lastTakenSeq = input.seq;
+    return input;
+  }
+
+  /**
+   * Empties the queue when its player disconnects. The discarded inputs were
+   * never applied, so their seqs become valid again: the returning client
+   * continues from any seq above the last one applied (lastProcessedSeq).
+   */
+  discard(): void {
+    this.#items = [];
+    this.#lastSeq = this.#lastTakenSeq;
   }
 }
