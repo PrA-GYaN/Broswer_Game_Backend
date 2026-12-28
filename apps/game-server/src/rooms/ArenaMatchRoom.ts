@@ -470,8 +470,7 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     this.lifecycle.enter(phase, this.#sim.tick);
     if (phase === "playing") this.#startMatch();
     this.log.info({ from, to: phase, serverTick: this.#sim.tick, players: this.#sessions.size }, "phase changed");
-    // Everyone still here gets a normal close, and their slots are not held. Colyseus then disposes the room.
-    if (phase === "disposed") void this.disconnect();
+    if (phase === "disposed") this.closeRoom();
   }
 
   /** The countdown is over: closes the room to new players and starts the match with those who are in it. */

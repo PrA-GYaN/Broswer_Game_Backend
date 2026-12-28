@@ -159,6 +159,19 @@ export abstract class ArenaRoom<T extends RoomOptions = RoomOptions> extends Roo
     socket.once("close", () => clearTimeout(timer));
   }
 
+  /**
+   * Ends the room for everyone: closes each connection normally, holds no slots,
+   * and Colyseus then disposes the room.
+   *
+   * Render's proxy doesn't pass on the close code. Its clients see a lost connection
+   * (1006), up to 30 s later, and the SDK would keep trying to reconnect to a room that
+   * is gone. So each client is first told to leave in a message, which does get through.
+   */
+  protected closeRoom(): void {
+    for (const client of this.clients) client.raw(Uint8Array.of(Protocol.LEAVE_ROOM));
+    void this.disconnect();
+  }
+
   protected wasKicked(client: Client): boolean {
     return this.#kicked.has(client);
   }
