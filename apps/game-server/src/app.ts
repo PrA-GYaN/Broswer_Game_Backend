@@ -9,7 +9,7 @@ import { Server, matchMaker, type BeforeUpgradeHandler } from "@colyseus/core";
 import { RedisDriver } from "@colyseus/redis-driver";
 import { RedisPresence } from "@colyseus/redis-presence";
 import { WebSocketTransport } from "@colyseus/ws-transport";
-import { ARENA_ROOM, MAX_MESSAGE_BYTES, PRIVATE_ARENA_ROOM, PROTOCOL_VERSION } from "@pragyan0000/arena-protocol";
+import { ARENA_3D_ROOM, ARENA_ROOM, MAX_MESSAGE_BYTES, PRIVATE_ARENA_3D_ROOM, PRIVATE_ARENA_ROOM, PROTOCOL_VERSION } from "@pragyan0000/arena-protocol";
 import { regionFrom, type GameServerEnv } from "@arena/config/env";
 import { activeBan, createDatabase, createPool } from "@arena/db";
 import * as Sentry from "@sentry/node";
@@ -22,15 +22,17 @@ import { HttpGate, RateLimiter } from "./access/httpGate.js";
 import { RoomCodes } from "./access/roomCodes.js";
 import { serveKicks } from "./admin/kickChannel.js";
 import { PROCESS_MACHINE_KEY, createFlyReplayHandler } from "./fly-routing.js";
-import { LoadRun } from "./fps/loadRun.js";
 import { rootLogger } from "./logger.js";
 import { startMaintenance } from "./maintenance.js";
 import { ResultRecorder } from "./results/recorder.js";
 import { setResultSink } from "./results/sink.js";
+import { Arena3dRoom, navMap } from "./rooms/Arena3dRoom.js";
 import { ArenaMatchRoom, DEFAULT_ROOM_SETTINGS, type ArenaRoomSettings } from "./rooms/ArenaMatchRoom.js";
+import { PrivateArena3dRoom } from "./rooms/PrivateArena3dRoom.js";
 import { PrivateArenaRoom } from "./rooms/PrivateArenaRoom.js";
 import { releaseFrom } from "./sentry.js";
 import { LiveStats, processStats } from "./stats/liveStats.js";
+import { tickTimes3d } from "./stats/tickTimes.js";
 
 export interface GameServerHandle {
   server: Server;
@@ -46,10 +48,14 @@ export interface GameServerHandle {
  *
  * Private rooms (S5-T18) are made with create("arena-private", { mode, bots,
  * protocolVersion }) and joined by id, which GET /api/rooms/:code gives out.
+ *
+ * The 3D mode, `fps`, has the same two kinds of room under names of its own (S8-T08).
  */
 export function defineRooms(server: Server, settings: ArenaRoomSettings = DEFAULT_ROOM_SETTINGS): void {
   server.define(ARENA_ROOM, ArenaMatchRoom, settings).filterBy(["mode"]);
   server.define(PRIVATE_ARENA_ROOM, PrivateArenaRoom, settings);
+  server.define(ARENA_3D_ROOM, Arena3dRoom, settings).filterBy(["mode"]);
+  server.define(PRIVATE_ARENA_3D_ROOM, PrivateArena3dRoom, settings);
 }
 
 /**
@@ -86,8 +92,6 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
   new HttpGate(limiter, env).protect(httpServer);
   let kicks: Awaited<ReturnType<typeof serveKicks>> | undefined;
   let maintenance: ReturnType<typeof startMaintenance> | undefined;
-  // Without the switch there is nothing of the 3D mode on this server (R40-06).
-  const fps = env.FPS_BOT_MATCH === "on" ? new LoadRun(rootLogger()) : undefined;
 
   const beforeUpgrade = createFlyReplayHandler(
     env.FLY_MACHINE_ID,
@@ -125,10 +129,11 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
         });
       });
       registerApi(app, { auth, tokens, activeBan: banOf, limiter, roomCodes, read: { db, redis, stats } });
-      // Only this process. /api/stats has the total. With FPS_BOT_MATCH also the tick times of the 3D run.
+      // Only this process. /api/stats has the total. Once a 3D match has been played, also how long its ticks take.
       app.get("/stats", (_req, res) => {
         res.setHeader("cache-control", "no-store");
-        res.json({ ...processStats(), ...(fps && { fps: fps.report() }) });
+        const fps = tickTimes3d.summary();
+        res.json({ ...processStats(), ...(fps.ticks > 0 && { fps }) });
       });
       app.get("/", (_req, res) => {
         res.type("text/plain").send("Project Arena game server");
@@ -142,7 +147,7 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
       kicks = await serveKicks(redis);
       stats.start();
       maintenance = startMaintenance(db, redis, rootLogger());
-      fps?.start();
+      navMap(); // now, and not in the first tick of a match
     },
   });
 
@@ -150,7 +155,6 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
 
   server.onShutdown(async () => {
     state.draining = true;
-    fps?.stop();
     await presence.hdel(PROCESS_MACHINE_KEY, matchMaker.processId).catch(() => undefined);
     await kicks?.stop();
     maintenance?.stop();

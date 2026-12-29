@@ -26,6 +26,18 @@ export const MAX_PUSH = 5;
 /** The steepest aim up or down, in radians: just under straight up. */
 export const MAX_PITCH = 1.55;
 
+/**
+ * Without input a player in the air hangs there for this many ticks at most, 200 ms, and then
+ * falls. Up to that, a late input finds them where their client expects them. Inputs that
+ * come after all make up for it, so nobody can glide by leaving some out.
+ */
+export const MAX_AIR_DEBT = 6;
+
+/** Radius of the safe zone, as Classic's ZONE_RADII. The first one covers every corner of this larger map. */
+export const ZONE_RADII_3D = [1010, 770, 570, 390, 240, 110] as const;
+/** A pickup is collected from this far above or below it. */
+export const PICKUP_REACH_Y = PLAYER_HEIGHT / 2;
+
 /** What gravity adds to a bullet's speed every tick. */
 export const BULLET_GRAVITY = 0.6;
 

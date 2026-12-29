@@ -29,8 +29,10 @@ import type { Weapon } from "./weapon.js";
  * 6: Sprint 7 guns: a weapon in every kind of join options, the RELOAD action,
  *    bullet start and end messages, the weapon, ammo, reload and recoil in
  *    PlayerState, and the weapon in match summaries and stored matches.
+ * 7: Sprint 8 3D mode: rooms, input and state of its own (arena3d.ts), and the
+ *    mode in the answer to a room code. Classic's messages are unchanged.
  */
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 
 /** Join options for this client's protocol version. Without a weapon the player gets DEFAULT_WEAPON. */
 export function arenaJoinOptions(mode: GameMode = CORE_MODE, weapon?: Weapon): ArenaJoinOptions {
@@ -139,3 +141,37 @@ export {
   type RoomLookupResponse,
   type StatsResponse,
 } from "./api.js";
+export {
+  ALL_ACTIONS_3D,
+  ARENA_3D_ROOM,
+  Action3d,
+  Arena3dState,
+  DEFAULT_GUN,
+  DEFAULT_MODE,
+  FPS_MODE,
+  MAX_AIM_PITCH,
+  PRIVATE_ARENA_3D_ROOM,
+  Pickup3dState,
+  Player3dState,
+  Zone3dState,
+  arena3dJoinOptionsSchema,
+  arena3dStateSchema,
+  bulletEnd3dMsgSchema,
+  bulletEnd3dSchema,
+  bulletStart3dMsgSchema,
+  bulletStart3dSchema,
+  fpsModeSchema,
+  gunSchema,
+  input3dMsgSchema,
+  modeOfRoom,
+  player3dStateSchema,
+  private3dHostOptionsSchema,
+  private3dJoinOptionsSchema,
+  roomsOf,
+  type Arena3dStateSnapshot,
+  type BulletEnd3d,
+  type BulletStart3d,
+  type Gun,
+  type Input3dMsg,
+  type Player3dStateSnapshot,
+} from "./arena3d.js";

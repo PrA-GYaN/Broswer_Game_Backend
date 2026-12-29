@@ -41,12 +41,22 @@ export function moveBody(world: World3d, body: Body, input: PlayerInput3d): Body
   return { ...body, ...to, vx: to.x - body.x, vy: grounded || bumped ? 0 : fall, vz: to.z - body.z, grounded, ...aimOf(body, input) };
 }
 
+/** One tick for a player who asks for nothing: they stand still, or fall if there is no ground under them. */
+export function restBody<B extends Body>(world: World3d, body: B): B {
+  if (standsOnGround(world, body)) return { ...body, vx: 0, vy: 0, vz: 0 };
+  return { ...body, ...moveBody(world, body, { move: { x: 0, z: 0 }, yaw: body.yaw, pitch: body.pitch, actions: 0 }) };
+}
+
+export function standsOnGround(world: World3d, body: Body): boolean {
+  return body.grounded && trace(world.forBodies, body, { x: 0, y: -GROUND_SNAP, z: 0 }, BODY_MARGIN) !== null;
+}
+
 /**
  * Pushes overlapping players apart along the ground, half each. The map comes first: nobody
  * is pushed into a wall, so in a tight corner two players can overlap for a while. Pairs are
  * visited in the order of `bodies`, so the result is the same on every run.
  */
-export function separateBodies(world: World3d, bodies: readonly Body[]): Body[] {
+export function separateBodies<B extends Body>(world: World3d, bodies: readonly B[]): B[] {
   const moved = [...bodies];
   const push = (i: number, x: number, z: number) => {
     moved[i] = { ...moved[i]!, ...slide(world, moved[i]!, { x, y: 0, z }).to };

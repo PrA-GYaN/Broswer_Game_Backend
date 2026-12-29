@@ -1,6 +1,6 @@
 {
   "name": "@pragyan0000/arena-protocol",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Project Arena message formats: InputMsg and join options (Zod), the Colyseus arena state schema and the protocol version, shared by the game server and the browser client.",
   "license": "UNLICENSED",
   "repository": {

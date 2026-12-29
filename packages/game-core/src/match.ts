@@ -21,10 +21,17 @@ import { applyPickup, collectorOf, randomPickupPlace } from "./pickups.js";
 import type { GameState, MatchState, Participant, Pickup, PickupKind, PlayerId, PlayerState, Standing } from "./types.js";
 import { isOutsideZone, zoneAt } from "./zone.js";
 
+/** The part of a match that is about who is in it and how they do. Classic and the 3D mode (world3d/match.ts) share these rules. */
+export type Contest = Pick<MatchState, "startTick" | "participants" | "end">;
+type Health = Pick<PlayerState, "id" | "hp" | "alive">;
+
+export function newParticipants(players: ReadonlyArray<{ readonly id: PlayerId }>): Participant[] {
+  return players.map(({ id }) => ({ id, eliminations: 0, deaths: 0, damageDealt: 0, eliminatedAt: null, lastHitBy: null, lastHitAt: 0 }));
+}
+
 /** Starts a match between the players in the state. The next tick is the first one played. */
 export function startMatch(state: GameState): GameState {
-  const participants = state.players.map(({ id }): Participant => ({ id, eliminations: 0, deaths: 0, damageDealt: 0, eliminatedAt: null, lastHitBy: null, lastHitAt: 0 }));
-  const match: MatchState = { startTick: state.tick, zone: zoneAt(0), participants, pickups: [], respawns: [], nextPickupId: 1, end: null };
+  const match: MatchState = { startTick: state.tick, zone: zoneAt(0), participants: newParticipants(state.players), pickups: [], respawns: [], nextPickupId: 1, end: null };
   return spawnPickups({ ...state, match }, match, MATCH_PICKUPS);
 }
 
@@ -39,7 +46,7 @@ export function updateMatch(state: GameState): GameState {
 }
 
 /** Step 8 of the server tick: ends the match when one player or none is left, or time is up. It can only end once. */
-export function checkMatchEnd(state: GameState): GameState {
+export function checkMatchEnd<S extends { readonly tick: number; readonly match: Contest | null }>(state: S): S {
   const { tick, match } = state;
   if (!match || match.end) return state;
   const reason = remaining(match) <= 1 ? "elimination" : tick - match.startTick >= MATCH_TICKS ? "time" : undefined;
@@ -50,7 +57,7 @@ export function checkMatchEnd(state: GameState): GameState {
  * Ends a match that nobody watches any more, because every human has left, so that it
  * has standings. If the next tick would have ended it by the rules, that is how it ends.
  */
-export function abandonMatch(state: GameState): GameState {
+export function abandonMatch<S extends { readonly tick: number; readonly match: Contest | null }>(state: S): S {
   const next = checkMatchEnd({ ...state, tick: state.tick + 1 });
   if (!next.match || next.match.end) return next;
   return { ...next, match: { ...next.match, end: { tick: next.tick, reason: "abandoned" } } };
@@ -64,7 +71,7 @@ export function abandonMatch(state: GameState): GameState {
  * The others are ordered by how long they lasted. Equal players share a
  * placement, and the next one is skipped (1, 1, 3).
  */
-export function standings({ tick, match }: GameState): Standing[] {
+export function standings({ tick, match }: { readonly tick: number; readonly match: Contest | null }): Standing[] {
   if (!match) return [];
   const now = match.end?.tick ?? tick;
   const soleSurvivor = match.end !== null && remaining(match) === 1;
@@ -95,7 +102,7 @@ export function standings({ tick, match }: GameState): Standing[] {
  * Notes who took how much HP from a player at `tick`, and credits them with the
  * elimination if `hurt` is dead now.
  */
-export function recordHit(match: MatchState | null, before: PlayerState, hurt: PlayerState, attackerId: PlayerId | null, tick: number): MatchState | null {
+export function recordHit<M extends Contest>(match: M | null, before: Health, hurt: Health, attackerId: PlayerId | null, tick: number): M | null {
   if (!match) return null;
   const participants = match.participants.map((p) => {
     if (p.id === attackerId) return { ...p, damageDealt: p.damageDealt + before.hp - hurt.hp };
@@ -106,11 +113,11 @@ export function recordHit(match: MatchState | null, before: PlayerState, hurt: P
 }
 
 /** A player left after `tick`. They are out from the next tick on, unless they already were or the match is over. */
-export function withdraw(match: MatchState | null, id: PlayerId, tick: number): MatchState | null {
+export function withdraw<M extends Contest>(match: M | null, id: PlayerId, tick: number): M | null {
   return match && !match.end ? eliminate(match, id, null, tick + 1) : match;
 }
 
-function eliminate(match: MatchState, victimId: PlayerId, creditedId: PlayerId | null, tick: number): MatchState {
+export function eliminate<M extends Contest>(match: M, victimId: PlayerId, creditedId: PlayerId | null, tick: number): M {
   if (match.participants.some((p) => p.id === victimId && p.eliminatedAt !== null)) return match;
   return {
     ...match,
@@ -121,7 +128,7 @@ function eliminate(match: MatchState, victimId: PlayerId, creditedId: PlayerId |
   };
 }
 
-function remaining(match: MatchState): number {
+function remaining(match: Contest): number {
   return match.participants.filter((p) => p.eliminatedAt === null).length;
 }
 

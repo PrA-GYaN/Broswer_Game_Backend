@@ -7,12 +7,15 @@
  * whose seq is not newer than the last one queued (duplicates, replays) and
  * inputs beyond `limit` are dropped and counted.
  */
-import type { InputMsg } from "@pragyan0000/arena-protocol";
+/** An input of any mode. */
+export interface Sequenced {
+  readonly seq: number;
+}
 
 export type PushResult = "queued" | "stale" | "full";
 
-export class InputQueue {
-  #items: InputMsg[] = [];
+export class InputQueue<Input extends Sequenced> {
+  #items: Input[] = [];
   #lastSeq = -1;
   #lastTakenSeq = -1;
   readonly dropped = { stale: 0, full: 0 };
@@ -23,7 +26,7 @@ export class InputQueue {
     return this.#items.length;
   }
 
-  push(input: InputMsg): PushResult {
+  push(input: Input): PushResult {
     if (input.seq <= this.#lastSeq) {
       this.dropped.stale++;
       return "stale";
@@ -38,7 +41,7 @@ export class InputQueue {
   }
 
   /** The oldest queued input, removed from the queue. */
-  next(): InputMsg | undefined {
+  next(): Input | undefined {
     const input = this.#items.shift();
     if (input) this.#lastTakenSeq = input.seq;
     return input;

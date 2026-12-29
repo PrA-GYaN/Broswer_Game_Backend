@@ -122,3 +122,24 @@ function momentOfTouch(distanceSquared: number, away: number, speedSquared: numb
   const root = away * away - speedSquared * outside;
   return root < 0 ? Infinity : (-away - Math.sqrt(root)) / speedSquared;
 }
+
+/**
+ * Where a bullet is `ticks` ticks after a moment at which it was at `from` and about to fly
+ * `v` in the next tick, for drawing it. Parts of a tick count too. The map and its range are
+ * not looked at: a bullet flies until its end is known.
+ */
+export function bulletAt3d(weapon: GunId, from: Vec3, v: { readonly vx: number; readonly vy: number; readonly vz: number }, ticks: number): Vec3 {
+  const keeps = 1 - GUNS_3D[weapon].drag;
+  let { x, y, z } = from;
+  let { vx, vy, vz } = v;
+  for (let left = ticks; left > 0; left--) {
+    const part = Math.min(1, left);
+    x += vx * part;
+    y += vy * part;
+    z += vz * part;
+    vx *= keeps;
+    vy = vy * keeps - BULLET_GRAVITY;
+    vz *= keeps;
+  }
+  return { x, y, z };
+}

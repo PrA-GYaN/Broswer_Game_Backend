@@ -13,3 +13,7 @@ export { createBotMemory, type BotMemory } from "./memory.js";
 export { decide } from "./decide.js";
 export { BOT_NAMES } from "./names.js";
 export { TACTICS, type Tactics } from "./weapons.js";
+// The 3D mode (Sprint 8).
+export { createBotMemory3d, decide3d, type BotMemory3d } from "./decide3d.js";
+export { NavMap, type Link } from "./nav.js";
+export { TACTICS_3D, flightOf3d } from "./weapons.js";

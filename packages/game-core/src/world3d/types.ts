@@ -1,5 +1,6 @@
 import type { GunId } from "../constants.js";
-import type { PlayerId } from "../types.js";
+import type { RngState } from "../rng.js";
+import type { MatchState, PickupKind, PlayerId } from "../types.js";
 
 export interface Vec3 {
   readonly x: number;
@@ -51,4 +52,55 @@ export interface BulletEnd3d extends Vec3 {
   /** Who it hit, if anybody, and the HP that takes. */
   readonly targetId: PlayerId | null;
   readonly damage: number;
+}
+
+/** A player of the 3D mode. Health, ammo, reload and recoil mean the same as in Classic's PlayerState. */
+export interface PlayerState3d extends Body {
+  /** From MAX_HP down to 0. */
+  readonly hp: number;
+  /** False once HP has reached 0. A dead player can't act, falls to the ground and is in nobody's way. */
+  readonly alive: boolean;
+  readonly weapon: GunId;
+  readonly ammo: number;
+  readonly reloadUntil: number;
+  readonly recoil: number;
+  /** First tick at which the next shot is accepted. */
+  readonly fireReadyAt: number;
+  /** Ticks they have hung in the air because no input came, and not made up for yet (see MAX_AIR_DEBT). */
+  readonly airDebt: number;
+}
+
+/** The safe zone: a circle on the ground, and everything above it. */
+export interface Zone3d {
+  readonly x: number;
+  readonly z: number;
+  readonly radius: number;
+}
+
+/** Where a player's feet would be if they stood on it. */
+export interface Pickup3d extends Vec3 {
+  /** Unique within the match. */
+  readonly id: number;
+  readonly kind: PickupKind;
+}
+
+export interface MatchState3d extends Omit<MatchState, "zone" | "pickups"> {
+  readonly zone: Zone3d;
+  readonly pickups: readonly Pickup3d[];
+}
+
+export interface GameState3d {
+  readonly tick: number;
+  readonly rng: RngState;
+  /** Sorted by id, so every pass over the players runs in the same order. */
+  readonly players: readonly PlayerState3d[];
+  /** Null until startMatch3d. */
+  readonly match: MatchState3d | null;
+  readonly guns: {
+    /** Oldest first. */
+    readonly bullets: readonly Bullet3d[];
+    readonly nextBulletId: number;
+    /** For the spread only. */
+    readonly rng: RngState;
+  };
 }
