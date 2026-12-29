@@ -61,7 +61,7 @@ describe("private room options (R50-08-00)", () => {
 });
 
 describe("match summary (GAME-10)", () => {
-  const one = { id: "a", name: "Nova", bot: false, placement: 1, score: 1, eliminations: 0, deaths: 0, damageDealt: 0 };
+  const one = { id: "a", name: "Nova", bot: false, weapon: "laser", placement: 1, score: 1, eliminations: 0, deaths: 0, damageDealt: 0 };
   const summary = (participant: object) => ({
     matchId: "01980a3c-5e1f-7a2b-8c3d-4e5f60718293",
     mode: "ffa",
@@ -76,5 +76,6 @@ describe("match summary (GAME-10)", () => {
     expect(matchSummarySchema.safeParse(summary({ name: "Rook", bot: true })).success).toBe(false);
     expect(matchSummarySchema.safeParse(summary({ name: botDisplayName("Rook") })).success).toBe(false);
     expect(matchSummarySchema.safeParse(summary({ userId: "u1" })).success).toBe(false);
+    for (const weapon of [undefined, "railgun"]) expect(matchSummarySchema.safeParse(summary({ weapon })).success).toBe(false);
   });
 });

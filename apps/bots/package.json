@@ -2,7 +2,7 @@
   "name": "@arena/bots",
   "version": "0.0.0",
   "private": true,
-  "description": "Headless network clients for load testing (Sprint 7).",
+  "description": "Bot matches for weapon balance, and headless network clients for load testing (Sprint 10).",
   "type": "module",
   "exports": {
     ".": {
@@ -18,9 +18,13 @@
     "lint": "eslint .",
     "type-check": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --dir __tests__ --exclude '**/*.db.test.ts'",
-    "load": "node dist/load.js"
+    "load": "node dist/load.js",
+    "balance": "node dist/balanceReport.js"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@arena/bot-brain": "workspace:*",
+    "@pragyan0000/arena-game-core": "workspace:*"
+  },
   "devDependencies": {
     "@arena/config": "workspace:*",
     "@types/node": "26.6.12",

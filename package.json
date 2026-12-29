@@ -22,6 +22,7 @@
     "admin": "turbo run build --filter=@arena/game-server^... --output-logs=errors-only && pnpm --filter @arena/game-server admin",
     "keys:new": "pnpm --silent --filter @arena/game-server keys:new",
     "load": "turbo run load --filter=@arena/bots --",
+    "balance": "turbo run balance --filter=@arena/bots --",
     "audit": "pnpm audit --audit-level=high --prod",
     "check:structure": "node scripts/check-structure.mjs",
     "check:render-config": "node scripts/check-render-config.mjs",

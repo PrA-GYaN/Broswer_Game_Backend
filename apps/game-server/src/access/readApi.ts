@@ -14,6 +14,7 @@ import {
   type MatchDetail,
   type MatchHistoryResponse,
   type ProfileResponse,
+  type Weapon,
 } from "@pragyan0000/arena-protocol";
 import type { Application, Request, Response } from "express";
 import type { Redis } from "ioredis";
@@ -105,6 +106,7 @@ function detailOf({ id, mode, map, endReason, durationMs, startedAt, endedAt, se
       name: seat.botName ?? seat.account?.name ?? GUEST_NAME,
       bot: seat.botName !== null,
       username: seat.account?.username ?? null,
+      weapon: seat.weapon as Weapon,
       placement: seat.placement,
       score: seat.score,
       eliminations: seat.eliminations,

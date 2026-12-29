@@ -8,7 +8,9 @@
  */
 import { Client } from "@colyseus/sdk";
 import {
+  Action,
   ARENA_ROOM,
+  BULLET_START_MESSAGE,
   CORE_MODE,
   GAME_TOKEN_REJECTED_CODE,
   INPUT_MESSAGE,
@@ -17,8 +19,10 @@ import {
   PRIVATE_ARENA_ROOM,
   PROTOCOL_MISMATCH_CODE,
   PROTOCOL_VERSION,
+  WEAPONS,
   arenaJoinOptions,
   arenaStateSchema,
+  bulletStartMsgSchema,
   gameTokenResponseSchema,
   leaderboardResponseSchema,
   matchDetailSchema,
@@ -29,6 +33,7 @@ import {
   roomLookupResponseSchema,
   statsResponseSchema,
   type ArenaStateSnapshot,
+  type BulletStart,
 } from "@pragyan0000/arena-protocol";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
@@ -129,13 +134,20 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
   it("has a lone guest playing against bots within 15 s of signing in (S5)", { timeout: 30_000 }, async () => {
     const start = performance.now();
     const solo = `solo-${Date.now()}`;
-    const room = await (await clientOf(solo)).joinOrCreate(ARENA_ROOM, arenaJoinOptions(`e2e-solo-${Date.now().toString(36)}`));
+    const room = await (await clientOf(solo)).joinOrCreate(ARENA_ROOM, arenaJoinOptions(`e2e-solo-${Date.now().toString(36)}`, "shotgun"));
+    const bullets: BulletStart[] = [];
+    room.onMessage(BULLET_START_MESSAGE, (message: unknown) => bullets.push(...bulletStartMsgSchema.parse(message)));
     try {
       await expect.poll(() => arenaStateSchema.safeParse(room.state.toJSON()).data?.phase, { timeout: 20_000 }).toBe("playing");
       expect(performance.now() - start).toBeLessThan(15_000);
       const players = Object.values(arenaStateSchema.parse(room.state.toJSON()).players);
       expect(players.filter((p) => p.bot && p.name.startsWith("[BOT] "))).toHaveLength(5);
       expect(players.filter((p) => !p.bot)).toHaveLength(1);
+      // S7: the weapon the guest picked, and one bot with each.
+      expect(players.filter((p) => !p.bot).map((p) => p.weapon)).toEqual(["shotgun"]);
+      expect(players.filter((p) => p.bot).map((p) => p.weapon).sort()).toEqual([...WEAPONS].sort());
+      room.send(INPUT_MESSAGE, { seq: 1, move: { x: 0, y: 0 }, aim: 0, actions: Action.FIRE, viewTick: 0 });
+      await expect.poll(() => bullets.filter((b) => b.shooterId === room.sessionId && b.weapon === "shotgun").length).toBe(8);
     } finally {
       await leave(room);
     }
@@ -155,7 +167,7 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
     const lookUp = async () => (await fetch(`${GAME_SERVER_HTTP}/api/rooms/${roomCode}`, { headers: { authorization: `Bearer ${friend.auth.token}` } })).json();
     const { roomId } = roomLookupResponseSchema.parse(await lookUp());
     expect(roomId).toBe(a.roomId);
-    const b = await friend.joinById(roomId, privateJoinOptions(roomCode));
+    const b = await friend.joinById(roomId, privateJoinOptions(roomCode, "smg"));
     for (const room of [a, b]) room.onMessage(PING_MESSAGE, ({ id }: { id: number }) => room.send(PONG_MESSAGE, { id }));
     const closed = Promise.all([a, b].map((room) => new Promise<number>((resolve) => room.onLeave((code) => resolve(code)))));
     try {
@@ -211,6 +223,7 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
     const match = matchDetailSchema.parse(await (await read(`/api/matches/${played.matchId}`)).json());
     expect(match).toMatchObject({ mode: played.mode, endReason: "elimination" });
     expect(match.participants.map((p) => [p.name, p.username, p.placement, p.eliminations])).toEqual([["Guest", null, 1, 1], ["Guest", null, 2, 0]]);
+    expect(match.participants.map((p) => p.weapon)).toEqual(["laser", "smg"]); // S7
     expect(match.participants.every((p) => p.ratingAfter !== null)).toBe(true);
     // Guests are not on the leaderboard.
     expect(leaderboardResponseSchema.parse(await (await read(`/api/leaderboard?mode=${played.mode}`)).json()).entries).toEqual([]);

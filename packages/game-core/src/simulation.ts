@@ -1,10 +1,10 @@
 import { resolveCollisions } from "./collision.js";
-import { applyActions, hurtPlayer } from "./combat.js";
-import { ARENA_HEIGHT, ARENA_WIDTH, MAX_HP, PLAYER_RADIUS } from "./constants.js";
+import { applyActions, finishReload, gunOf, hurtPlayer } from "./combat.js";
+import { ARENA_HEIGHT, ARENA_WIDTH, MAX_HP, PLAYER_RADIUS, WEAPON_IDS, type WeaponId } from "./constants.js";
 import { recordHit, withdraw } from "./match.js";
 import { movePlayer, standStill } from "./move.js";
 import { nextRandom } from "./rng.js";
-import type { ActionResult, GameState, MatchState, PlayerId, PlayerInput, PlayerState } from "./types.js";
+import type { ActionResult, GameState, GunsState, MatchState, PlayerId, PlayerInput, PlayerState } from "./types.js";
 
 /**
  * A new, empty arena. The seed is wrapped to a 32-bit integer (`seed | 0`), the
@@ -12,11 +12,13 @@ import type { ActionResult, GameState, MatchState, PlayerId, PlayerInput, Player
  * fraction) still gives one fixed sequence (R85-03).
  */
 export function createState(seed: number): GameState {
-  return { tick: 0, rng: { seed: seed | 0 }, players: [], match: null };
+  // Spread draws its own random numbers, so that the RNG above doesn't depend on who shoots.
+  const spreadSeed = Math.imul(seed ^ 0x5b7e1e75, 0x01000193);
+  return { tick: 0, rng: { seed: seed | 0 }, players: [], match: null, guns: { bullets: [], nextBulletId: 1, rng: { seed: spreadSeed } } };
 }
 
-/** A player at full HP, at rest, with every ability ready. */
-export function createPlayer(id: PlayerId, x: number, y: number): PlayerState {
+/** A player at full HP, at rest, with every ability ready and a full magazine. */
+export function createPlayer(id: PlayerId, x: number, y: number, weapon: WeaponId = "laser"): PlayerState {
   return {
     id,
     x,
@@ -33,6 +35,10 @@ export function createPlayer(id: PlayerId, x: number, y: number): PlayerState {
     dashTicksLeft: 0,
     dashX: 0,
     dashY: 0,
+    weapon,
+    ammo: gunOf({ weapon })?.magazine ?? 0,
+    reloadUntil: 0,
+    recoil: 0,
   };
 }
 
@@ -41,11 +47,11 @@ export function createPlayer(id: PlayerId, x: number, y: number): PlayerState {
  * is already present returns the state unchanged. Spawning on top of someone
  * is fine: the next tick's collision pass separates them.
  */
-export function addPlayer(state: GameState, id: PlayerId): GameState {
+export function addPlayer(state: GameState, id: PlayerId, weapon: WeaponId = "laser"): GameState {
   if (state.players.some((p) => p.id === id)) return state;
   const [rx, afterX] = nextRandom(state.rng);
   const [ry, rng] = nextRandom(afterX);
-  const player = createPlayer(id, PLAYER_RADIUS + rx * (ARENA_WIDTH - 2 * PLAYER_RADIUS), PLAYER_RADIUS + ry * (ARENA_HEIGHT - 2 * PLAYER_RADIUS));
+  const player = createPlayer(id, PLAYER_RADIUS + rx * (ARENA_WIDTH - 2 * PLAYER_RADIUS), PLAYER_RADIUS + ry * (ARENA_HEIGHT - 2 * PLAYER_RADIUS), weapon);
   // Plain code-unit order (never localeCompare, which depends on the machine's locale).
   const players = [...state.players, player].sort((a, b) => (a.id < b.id ? -1 : 1));
   return { ...state, rng, players };
@@ -78,7 +84,8 @@ export interface TickResult {
  *
  * Actions are judged at the tick being produced (`state.tick + 1`), the same
  * tick advancePlayer sees afterwards. An accepted shot only starts the fire
- * interval here: the server decides what it hits (castLaser, damagePlayer).
+ * interval here: the server decides what it hits (castLaser and damagePlayer, or
+ * fireGun). It also moves the bullets (advanceBullets).
  */
 export function step(state: GameState, inputs?: ReadonlyMap<PlayerId, PlayerInput>): GameState {
   return stepWithActions(state, inputs).state;
@@ -91,7 +98,7 @@ export function stepWithActions(state: GameState, inputs?: ReadonlyMap<PlayerId,
   const actions = new Map<PlayerId, ActionResult>();
   const players = moveAndCollide(state.players, (player) => {
     const input = inputs?.get(player.id);
-    return input ? applyInput(player, input, tick, actions) : standStill(player);
+    return input ? applyInput(player, input, tick, actions) : standStill(finishReload(player, tick));
   });
   return { state: { ...state, tick, rng, players }, actions };
 }
@@ -178,7 +185,8 @@ function isLongMove(from: PlayerState, to: PlayerState): boolean {
  * tick and the RNG state (`tick:seed`, the Sprint 0 hash, unchanged for an
  * empty arena) and then adds an FNV-1a hash of every player's id and the exact
  * bits of their numbers (combat fields included), so a difference in the last bit
- * of a position changes it. A third part covers the match, if there is one.
+ * of a position changes it. A third part covers the match, if there is one, and a
+ * last one the guns, if there are any: a game with lasers only hashes as before them.
  */
 export function hashState(state: GameState): string {
   let hash = `${state.tick}:${state.rng.seed >>> 0}`;
@@ -191,6 +199,7 @@ export function hashState(state: GameState): string {
     hash += `:${players.digest()}`;
   }
   if (state.match) hash += `:${hashMatch(state.match)}`;
+  if (state.guns.nextBulletId > 1 || state.players.some(gunOf)) hash += `:${hashGuns(state.players, state.guns)}`;
   return hash;
 }
 
@@ -212,6 +221,17 @@ function hashMatch({ startTick, zone, participants, pickups, respawns, nextPicku
   for (const { kind, at } of respawns) {
     hash.text(kind);
     hash.numbers([at]);
+  }
+  return hash.digest();
+}
+
+function hashGuns(players: readonly PlayerState[], { bullets, nextBulletId, rng }: GunsState): string {
+  const hash = new Fnv1a();
+  hash.numbers([rng.seed, nextBulletId, bullets.length]);
+  for (const p of players) hash.numbers([WEAPON_IDS.indexOf(p.weapon), p.ammo, p.reloadUntil, p.recoil]);
+  for (const b of bullets) {
+    hash.text(b.shooterId);
+    hash.numbers([b.id, WEAPON_IDS.indexOf(b.weapon), b.originX, b.originY, b.angle, b.dirX, b.dirY, b.firedAt, b.headStart, b.travelled, b.speed]);
   }
   return hash.digest();
 }

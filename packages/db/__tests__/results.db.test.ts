@@ -1,5 +1,5 @@
 /** Recording matches, upgrading and cleaning up guests, and the queries of the read APIs, on a real Postgres (Sprint 6). */
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -56,7 +56,7 @@ async function newUser({ guest = false, ...more }: { guest?: boolean } & Partial
 let ids = 0;
 /** Ids sort in the order of the calls, as the real ones do. */
 const nextId = () => `01980a3c-5e1f-7a2b-8c3d-${(++ids).toString(16).padStart(12, "0")}`;
-const human = (userId: string, placement: number, more: Partial<ResultPlayer> = {}): ResultPlayer => ({ userId, botName: null, placement, score: 100, eliminations: 1, deaths: 1, damageDealt: 50, ...more });
+const human = (userId: string, placement: number, more: Partial<ResultPlayer> = {}): ResultPlayer => ({ userId, botName: null, weapon: "laser", placement, score: 100, eliminations: 1, deaths: 1, damageDealt: 50, ...more });
 const bot = (placement: number): ResultPlayer => ({ ...human("", placement), userId: null, botName: "[BOT] Rook" });
 const match = (...players: ResultPlayer[]): MatchResult => ({
   id: nextId(),
@@ -92,6 +92,17 @@ describe("recording a match (R80-01-00)", () => {
     expect(await ratingsOf(b)).toMatchObject([{ mu: 24, ordinal: 0, gamesPlayed: 1 }]);
     const [row] = await db.select().from(schema.matches).where(eq(schema.matches.id, result.id));
     expect(row).toMatchObject({ humanCount: 2, botCount: 1, seed: -5, startedAt: result.startedAt, endedAt: result.endedAt });
+  });
+
+  it("keeps every player's weapon, and gives the laser to one that the version before guns records (R80-12-00)", async () => {
+    const a = await newUser();
+    const result = match(human(a, 1, { weapon: "sniper" }), { ...bot(2), weapon: "smg" });
+    await record(result);
+    expect((await seatsOf(result.id)).map((s) => s.weapon)).toEqual(["sniper", "smg"]);
+    expect((await findMatch(db, result.id))!.seats.map((s) => s.weapon)).toEqual(["sniper", "smg"]);
+    // Its INSERT names no weapon. It still runs while the migration has already been applied.
+    await db.execute(sql`INSERT INTO match_players (match_id, slot, bot_name, placement, score, eliminations, deaths, damage_dealt) VALUES (${result.id}, 2, '[BOT] Old', 3, 0, 0, 1, 0)`);
+    expect((await seatsOf(result.id))[2]).toMatchObject({ botName: "[BOT] Old", weapon: "laser" });
   });
 
   it("with one human leaves ratings alone (R80-02-00), and bots never get one (R80-03-00)", async () => {

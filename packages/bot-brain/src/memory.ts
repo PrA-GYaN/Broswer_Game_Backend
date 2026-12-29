@@ -19,6 +19,8 @@ export interface BotMemory {
   readonly fireDelay: number;
   /** The last enemy shot it noticed, by the tick the shooter can fire again. It decides about each shot once. */
   readonly noticedShot: number;
+  /** The newest bullet it has seen, by id. */
+  readonly noticedBullet: number;
 }
 
 /** A new bot. Bots of one match share its seed; the id makes each one's random numbers its own. */
@@ -40,6 +42,7 @@ export function createBotMemory(id: PlayerId, matchSeed: number, difficulty: Bot
     aimOffset: 0,
     fireDelay: 0,
     noticedShot: 0,
+    noticedBullet: 0,
   });
 }
 

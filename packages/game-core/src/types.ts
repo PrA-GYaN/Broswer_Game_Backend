@@ -1,3 +1,4 @@
+import type { GunId, WeaponId } from "./constants.js";
 import type { RngState } from "./rng.js";
 
 /** A player's id. The game server uses the Colyseus session id. */
@@ -18,7 +19,7 @@ export interface PlayerInput {
   readonly move: MoveVector;
   /** Aim angle in radians, in [-π, π]. */
   readonly aim: number;
-  /** Ability bitmask: ACTION_FIRE, ACTION_DASH, ACTION_SHIELD. Other bits are ignored. */
+  /** Ability bitmask: ACTION_FIRE, ACTION_DASH, ACTION_SHIELD, ACTION_RELOAD. Other bits are ignored. */
   readonly actions: number;
 }
 
@@ -44,12 +45,23 @@ export interface PlayerState {
   readonly dashTicksLeft: number;
   readonly dashX: number;
   readonly dashY: number;
+  /** Picked before the match and never changed. */
+  readonly weapon: WeaponId;
+  /** Shots left in the magazine. Always 0 for the laser, which needs none. */
+  readonly ammo: number;
+  /** The tick from which the magazine is full again. 0 when not reloading. */
+  readonly reloadUntil: number;
+  /** What recoil added to the spread of the last shot, in radians (see recoilAt). */
+  readonly recoil: number;
 }
 
 /** What became of the actions in one input: three bitmasks that never overlap. */
 export interface ActionResult {
   readonly accepted: number;
-  /** Refused because the fire interval or a cooldown was still running. */
+  /**
+   * Refused because it wasn't ready: the fire interval, a cooldown or a reload was still
+   * running, the magazine was full (RELOAD), or the weapon has no such thing (SHIELD with a gun).
+   */
   readonly onCooldown: number;
   /** Refused because the player is dead. */
   readonly whileDead: number;
@@ -63,6 +75,51 @@ export interface Hitbox {
   readonly radius: number;
 }
 
+/** A bullet in flight. It is at `origin + direction * travelled`. */
+export interface Bullet {
+  /** Unique within the game, and higher for a later one. */
+  readonly id: number;
+  /** Who fired it. They may be dead or gone by now, and are still credited. */
+  readonly shooterId: PlayerId;
+  readonly weapon: GunId;
+  /** Where the shooter was. */
+  readonly originX: number;
+  readonly originY: number;
+  /** Direction in radians, spread included, and the same as a unit vector. */
+  readonly angle: number;
+  readonly dirX: number;
+  readonly dirY: number;
+  /** The tick it was fired in, and how many ticks of flight it was given then. */
+  readonly firedAt: number;
+  readonly headStart: number;
+  /** Units flown so far, and units it will fly in the next tick. */
+  readonly travelled: number;
+  readonly speed: number;
+}
+
+/** `hit`: took HP. `blocked`: hit a shield. `range`, `wall`: hit nobody. `match_end`: the match was over first. */
+export type BulletEndReason = "hit" | "blocked" | "range" | "wall" | "match_end";
+
+/** The end of a bullet, and where it was then. */
+export interface BulletEnd {
+  readonly id: number;
+  readonly tick: number;
+  readonly reason: BulletEndReason;
+  readonly x: number;
+  readonly y: number;
+  /** Who it hit, if anybody. */
+  readonly targetId: PlayerId | null;
+}
+
+/** Everything about guns that belongs to no single player. */
+export interface GunsState {
+  /** Oldest first. */
+  readonly bullets: readonly Bullet[];
+  readonly nextBulletId: number;
+  /** For the spread only, so that a shot changes nothing else that is random. */
+  readonly rng: RngState;
+}
+
 export interface GameState {
   readonly tick: number;
   readonly rng: RngState;
@@ -70,6 +127,7 @@ export interface GameState {
   readonly players: readonly PlayerState[];
   /** Null until startMatch. Without a match there is no zone, no pickup and no score. */
   readonly match: MatchState | null;
+  readonly guns: GunsState;
 }
 
 /** The safe zone: a circle. */

@@ -15,6 +15,6 @@ export function resultOf(players: ReadonlyArray<string | null>, { mode = "ffa", 
     durationMs: 60_000,
     endReason: "time",
     serverVersion: null,
-    players: players.map((userId, i) => ({ userId, botName: userId === null ? "[BOT] Rook" : null, placement: i + 1, score: 100 * (i + 1), eliminations: 0, deaths: 0, damageDealt: 0 })),
+    players: players.map((userId, i) => ({ userId, botName: userId === null ? "[BOT] Rook" : null, weapon: "laser", placement: i + 1, score: 100 * (i + 1), eliminations: 0, deaths: 0, damageDealt: 0 })),
   };
 }

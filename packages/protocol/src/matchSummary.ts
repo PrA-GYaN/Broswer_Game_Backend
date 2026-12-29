@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 import { UINT32_MAX, uint32 } from "./inputMsg.js";
+import { weaponSchema } from "./weapon.js";
 
 /** Colyseus message type of MatchSummary (server to client). */
 export const MATCH_SUMMARY_MESSAGE = "match_summary";
@@ -20,6 +21,7 @@ const participantFields = z.strictObject({
   id: z.string(),
   name: z.string(),
   bot: z.boolean(),
+  weapon: weaponSchema,
   /** 1 is the best. Equal participants share a placement. */
   placement: z.number().int().min(1).max(0xff),
   score: uint32(),

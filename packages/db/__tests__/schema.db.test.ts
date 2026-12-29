@@ -12,7 +12,7 @@ beforeAll(async () => {
   postgres = await startTestPostgres();
   // Two deploys at once: one applies everything, the other waits and finds nothing to do (R95-01-00).
   const applied = await Promise.all([runMigrations(postgres.url), runMigrations(postgres.url)]);
-  expect(applied.sort()).toEqual([0, 2]);
+  expect(applied.sort()).toEqual([0, 3]);
   pool = createPool(postgres.url);
   db = createDatabase(pool);
 }, 180_000);

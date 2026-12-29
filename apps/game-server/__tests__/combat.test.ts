@@ -7,6 +7,7 @@ import type * as Crypto from "node:crypto";
 import {
   ACTION_DASH,
   ACTION_FIRE,
+  ACTION_RELOAD,
   ACTION_SHIELD,
   DASH_COOLDOWN_TICKS,
   DASH_SPEED,
@@ -412,6 +413,6 @@ describe("what a client can say (S3 AC6)", () => {
   });
 
   it("uses the same action bits in the protocol and in game-core", () => {
-    expect(Action).toEqual({ FIRE: ACTION_FIRE, DASH: ACTION_DASH, SHIELD: ACTION_SHIELD });
+    expect(Action).toEqual({ FIRE: ACTION_FIRE, DASH: ACTION_DASH, SHIELD: ACTION_SHIELD, RELOAD: ACTION_RELOAD });
   });
 });

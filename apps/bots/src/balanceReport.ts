@@ -1,0 +1,46 @@
+/**
+ * `pnpm balance --matches 1000 --players 6 --difficulty normal --seed 1`: wins per weapon
+ * in matches between bots. Exits with 1 if a weapon wins more than MAX_FAIR_SHARE times
+ * its fair share.
+ */
+import { parseArgs } from "node:util";
+import { BOT_DIFFICULTIES, type BotDifficultyName } from "@arena/bot-brain";
+import { BALANCE_DEFAULTS, MAX_FAIR_SHARE, runBalance } from "./balance.js";
+
+const text = (value: unknown) => ({ type: "string", default: String(value) }) as const;
+const { values } = parseArgs({
+  args: process.argv.slice(2).filter((arg) => arg !== "--"),
+  options: { matches: text(BALANCE_DEFAULTS.matches), players: text(BALANCE_DEFAULTS.players), seed: text(BALANCE_DEFAULTS.seed), difficulty: text(BALANCE_DEFAULTS.difficulty) },
+});
+const whole = (name: "matches" | "players" | "seed", min: number, max: number): number => {
+  const value = Number(values[name]);
+  if (!Number.isInteger(value) || value < min || value > max) throw new Error(`--${name} must be a whole number from ${min} to ${max}`);
+  return value;
+};
+if (!Object.hasOwn(BOT_DIFFICULTIES, values.difficulty)) throw new Error(`--difficulty must be one of ${Object.keys(BOT_DIFFICULTIES).join(", ")}`);
+
+const started = performance.now();
+const report = runBalance({ matches: whole("matches", 1, 100_000), players: whole("players", 5, 8), seed: whole("seed", 0, 2 ** 31), difficulty: values.difficulty as BotDifficultyName });
+const { options } = report;
+console.log(`${options.matches} matches of ${options.players} ${options.difficulty} bots, seeds ${options.seed} to ${options.seed + options.matches - 1}, in ${((performance.now() - started) / 1000).toFixed(1)} s`);
+console.table(
+  Object.fromEntries(
+    report.weapons.map((w) => [
+      w.weapon,
+      {
+        played: w.seats,
+        wins: Number(w.wins.toFixed(1)),
+        "win share": `${(100 * w.winShare).toFixed(1)} %`,
+        "x fair share": Number(w.fairShare.toFixed(2)),
+        "eliminations/match": Number(w.eliminationsPerMatch.toFixed(2)),
+        "damage/match": Number(w.damagePerMatch.toFixed(0)),
+        "shots/match": Number(w.shotsPerMatch.toFixed(1)),
+        "hits/shot": Number(w.hitsPerShot.toFixed(2)),
+        "reloads/match": Number(w.reloadsPerMatch.toFixed(1)),
+      },
+    ]),
+  ),
+);
+console.log(`Refused actions: ${report.refused}. Most bullets at once: ${report.peakBullets}. Mean length: ${report.meanSeconds.toFixed(0)} s.`);
+console.log(report.balanced ? `Balanced: no weapon is above ${MAX_FAIR_SHARE} times its fair share.` : `Not balanced: the limit is ${MAX_FAIR_SHARE} times the fair share.`);
+if (!report.balanced) process.exitCode = 1;
