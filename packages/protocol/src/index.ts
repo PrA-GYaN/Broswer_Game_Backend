@@ -66,6 +66,7 @@ export {
   PROTOCOL_MISMATCH_CODE,
   ROOM_CODE_REJECTED_CODE,
   arenaJoinOptionsSchema,
+  classicModeSchema,
   gameModeSchema,
   privateHostOptionsSchema,
   privateJoinOptionsSchema,

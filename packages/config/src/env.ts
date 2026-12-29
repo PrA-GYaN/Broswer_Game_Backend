@@ -91,6 +91,11 @@ export const gameServerEnvSchema = z.object({
   RATE_LIMIT_TOKEN_PER_MIN: perMinute(20),
   /** How good the bots are. The names are bot-brain's BOT_DIFFICULTIES. */
   BOT_DIFFICULTY: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["easy", "normal", "hard"]).default("normal")),
+  /**
+   * Switch for the hidden 3D mode, which only bots play. `on`: the server runs it once
+   * after it has started, and /stats shows what a tick costs. Read at the start only.
+   */
+  FPS_BOT_MATCH: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["on", "off"]).default("off")),
   // Optional until more than one machine runs (ADR-010).
   GAME_SERVER_PUBLIC_ADDRESS: optionalString(),
   /** Sentry project DSN (OBS-02). Unset: errors are only logged (local dev, CI). */

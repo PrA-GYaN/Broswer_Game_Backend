@@ -86,7 +86,7 @@ import {
   ScoreState,
   arenaJoinOptionsSchema,
   botDisplayName,
-  gameModeSchema,
+  classicModeSchema,
   inputMsgSchema,
   pongMsgSchema,
   protocolMismatchMessage,
@@ -305,7 +305,7 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
 
   override onCreate(options: unknown): void | Promise<void> {
     // Rooms created by the server itself (tests) skip onAuth, so the mode is checked here too.
-    const mode = gameModeSchema.safeParse((options as { mode?: unknown } | undefined)?.mode);
+    const mode = classicModeSchema.safeParse((options as { mode?: unknown } | undefined)?.mode);
     if (!mode.success) throw new ServerError(INVALID_JOIN_OPTIONS_CODE, "Invalid join options: mode");
 
     // From defineRooms, never from a client: checkJoinOptions refuses unknown options.

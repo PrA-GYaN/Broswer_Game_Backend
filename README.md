@@ -94,6 +94,8 @@ When a match ends, or every human has left it, the server records it in one tran
 | `GET /api/matches/<id>` | One match with all participants. Bots are labelled, and guests are "Guest" |
 | `GET /api/stats` | Humans, bots and rooms on all servers, at most 10 s old. `GET /stats`: this process only |
 
+`GET /stats` also shows how long a tick of the hidden 3D mode takes (`fps`), if the server was started with `FPS_BOT_MATCH=on`. 30 s after the start, 8 scripted players then run and shoot on the 3D map for 3 minutes. Nobody can join it.
+
 The shapes are in `packages/protocol/src/api.ts`. `limit` is at most 100. Everything else is refused with `400`, and an unknown username or match with `404`.
 
 Redis holds nothing that can't be made again. If the leaderboards are lost or wrong: `pnpm admin lb:rebuild --reason "..." --by <you>` (by default **on production**, like the commands below).

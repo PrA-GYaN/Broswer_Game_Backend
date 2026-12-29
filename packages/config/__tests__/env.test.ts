@@ -148,6 +148,12 @@ describe("access settings (S5)", () => {
     expect(parse({ GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "secret" }).GITHUB_CLIENT_ID).toBe("id");
   });
 
+  it("keeps the 3D mode off unless it says on", () => {
+    for (const off of [undefined, "", "off"]) expect(parse(off === undefined ? {} : { FPS_BOT_MATCH: off }).FPS_BOT_MATCH).toBe("off");
+    expect(parse({ FPS_BOT_MATCH: "on" }).FPS_BOT_MATCH).toBe("on");
+    expect(() => parse({ FPS_BOT_MATCH: "true" })).toThrow(/FPS_BOT_MATCH/);
+  });
+
   it("has defaults for the limits and the bots, and rejects nonsense", () => {
     expect(parse()).toMatchObject({ RATE_LIMIT_API_PER_MIN: 120, RATE_LIMIT_JOIN_PER_MIN: 30, BOT_DIFFICULTY: "normal", GAME_TOKEN_AUDIENCE: "game" });
     expect(() => parse({ RATE_LIMIT_API_PER_MIN: "0" })).toThrow(/RATE_LIMIT_API_PER_MIN/);

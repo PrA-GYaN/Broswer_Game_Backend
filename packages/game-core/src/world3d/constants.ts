@@ -1,0 +1,41 @@
+/**
+ * Numbers of the 3D mode (Sprint 8). Provisional (Q-21): tune them here and nowhere else.
+ *
+ * Units are Classic's, about 50 to a metre, and speeds are per tick. x and z lie on the
+ * ground and y points up, as in Three.js. A position is the middle of a player's feet.
+ */
+import { GUNS, PLAYER_RADIUS, type GunId, type GunProfile } from "../constants.js";
+
+/** Bit of PlayerInput3d.actions, next to Classic's ACTION_FIRE and ACTION_RELOAD. */
+export const ACTION_JUMP = 16;
+
+export const PLAYER_HEIGHT = 90;
+/** Where a player looks and shoots from, above their feet. */
+export const EYE_HEIGHT = 80;
+
+/** What falling adds to a player's speed every tick. */
+export const GRAVITY = 1;
+/** Speed upwards at the start of a jump. The first tick already loses GRAVITY, so a jump is 55 high: enough for a crate of 50. */
+export const JUMP_SPEED = 11;
+export const MAX_FALL_SPEED = 40;
+/** A player on the ground follows it down by this much per tick, so running down a ramp is not a series of falls. */
+export const GROUND_SNAP = 12;
+/** How far two players who overlap are pushed apart in one pass, at most, each. */
+export const MAX_PUSH = 5;
+
+/** The steepest aim up or down, in radians: just under straight up. */
+export const MAX_PITCH = 1.55;
+
+/** What gravity adds to a bullet's speed every tick. */
+export const BULLET_GRAVITY = 0.6;
+
+export { PLAYER_RADIUS };
+
+/**
+ * The guns of the 3D mode; there is no laser. The numbers are Classic's, except where 3D
+ * needs another: the sniper reaches across this larger map, far enough for its drop to matter.
+ */
+export const GUNS_3D: Readonly<Record<GunId, GunProfile>> = {
+  ...GUNS,
+  sniper: { ...GUNS.sniper, range: 1200 },
+};

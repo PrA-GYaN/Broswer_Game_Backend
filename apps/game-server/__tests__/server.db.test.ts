@@ -145,7 +145,7 @@ describe("guests (AUTH-01, R80-07-00)", () => {
   it("get a session, an allowed name, a token, and into a room under that name", async () => {
     const { session, userId, name } = await guest();
     expect(name).toMatch(/^Guest-\d{6}$/);
-    const room = await clientWith(await tokenOf(session)).joinOrCreate(ARENA_ROOM, arenaJoinOptions("guests"));
+    const room = await clientWith(await tokenOf(session)).joinOrCreate(ARENA_ROOM, arenaJoinOptions("e2e-guests"));
     await expect.poll(() => arenaStateSchema.safeParse(room.state.toJSON()).data?.players[room.sessionId]?.name).toBe(name);
     await room.leave();
     expect(logs.some((line) => line.includes(`"userId":"${userId}"`) && line.includes("player joined"))).toBe(true);
@@ -222,14 +222,14 @@ describe("bans and kicks by an operator (AUTH-11, AUTH-12, R80-13-00, R80-14-00)
   it("a ban removes the player from their match, and stops new tokens and tokens they already have", async () => {
     const cheat = await guest("Cheater One");
     const token = await tokenOf(cheat.session);
-    const room = await clientWith(token).joinOrCreate(ARENA_ROOM, arenaJoinOptions("bans"));
+    const room = await clientWith(token).joinOrCreate(ARENA_ROOM, arenaJoinOptions("e2e-bans"));
     room.reconnection.enabled = false;
     const left = new Promise((resolve) => room.onLeave(resolve));
     const result = await admin("ban", "cheater one", "--reason", "aimbot");
     expect(result).toEqual({ ok: true, message: expect.stringMatching(/is banned for good\.\nRemoved from room /) });
     await left;
     await expect(clientWith(token).reconnect(room.reconnectionToken)).rejects.toThrow();
-    await expect(clientWith(token).joinOrCreate(ARENA_ROOM, arenaJoinOptions("bans"))).rejects.toMatchObject({ code: 403 });
+    await expect(clientWith(token).joinOrCreate(ARENA_ROOM, arenaJoinOptions("e2e-bans"))).rejects.toMatchObject({ code: 403 });
     const refused = await post("/api/game-token", { session: cheat.session });
     expect([refused.status, refused.json.error]).toEqual([403, "banned"]);
     expect(refused.json.message).not.toContain("aimbot");
@@ -251,7 +251,7 @@ describe("bans and kicks by an operator (AUTH-11, AUTH-12, R80-13-00, R80-14-00)
   it("a kick through Redis ends the match only, and is logged with its outcome", async () => {
     const player = await guest("Kick Me");
     const client = clientWith(await tokenOf(player.session));
-    const room = await client.joinOrCreate(ARENA_ROOM, arenaJoinOptions("kicks"));
+    const room = await client.joinOrCreate(ARENA_ROOM, arenaJoinOptions("e2e-kicks"));
     room.reconnection.enabled = false;
     const left = new Promise((resolve) => room.onLeave(resolve));
     expect(await admin("kick", player.userId, "--reason", "abuse")).toEqual({ ok: true, message: expect.stringContaining(`Removed from room ${room.roomId}`) });
@@ -525,9 +525,11 @@ describe("live stats (API-05, API-06, R80-15-00)", () => {
     const read = async (path: string) => statsResponseSchema.parse((await call(path)).json);
     // Rooms of the tests before may still be closing.
     await expect.poll(() => read("/stats"), { timeout: 30_000, interval: 500 }).toEqual({ humans: 0, bots: 0, rooms: 0 });
+    // Without FPS_BOT_MATCH there is nothing of the 3D mode.
+    expect((await call("/stats")).json).toEqual({ humans: 0, bots: 0, rooms: 0 });
     await redis.del("stats:ccu");
     expect(await read("/api/stats")).toEqual({ humans: 0, bots: 0, rooms: 0 });
-    const room = await clientWith(await tokenOf((await guest()).session)).joinOrCreate(ARENA_ROOM, arenaJoinOptions("stats"));
+    const room = await clientWith(await tokenOf((await guest()).session)).joinOrCreate(ARENA_ROOM, arenaJoinOptions("e2e-stats"));
     expect(await read("/stats")).toEqual({ humans: 1, bots: 0, rooms: 1 });
     // Another process, and one that has stopped.
     await redis.set("stats:process:other", JSON.stringify({ humans: 3, bots: 4, rooms: 2 }), "EX", 15);
@@ -549,7 +551,7 @@ describe("everything the server has logged in this file (R40-06-00, R80-16-00)",
   it("contains no token, session or secret", async () => {
     const { session } = await guest();
     const token = await tokenOf(session);
-    await (await clientWith(token).joinOrCreate(ARENA_ROOM, arenaJoinOptions("logs"))).leave();
+    await (await clientWith(token).joinOrCreate(ARENA_ROOM, arenaJoinOptions("e2e-logs"))).leave();
     const all = logs.join("");
     expect(all.length).toBeGreaterThan(1_000);
     for (const secret of [...secrets, token, session, session.split(".")[0]!]) expect(all).not.toContain(secret);

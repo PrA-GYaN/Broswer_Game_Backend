@@ -14,10 +14,12 @@ import {
   Action,
   CORE_MODE,
   INPUT_MESSAGE,
+  PRIVATE_ARENA_ROOM,
   PROTOCOL_MISMATCH_CODE,
   PROTOCOL_VERSION,
   arenaJoinOptions,
   arenaStateSchema,
+  privateHostOptions,
 } from "@pragyan0000/arena-protocol";
 import * as Sentry from "@sentry/node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -229,15 +231,34 @@ describe("protocol version check at join (S1-T10)", () => {
   });
 });
 
+describe("the hidden 3D mode (Sprint 8)", () => {
+  it("can't be created, joined or matched by a client through any room, and creates none", async () => {
+    const refused = { code: INVALID_JOIN_OPTIONS_CODE };
+    const classic = await join();
+    colyseus.sdk.auth.token = await tokenFor();
+    await expect(join(arenaJoinOptions("fps"))).rejects.toMatchObject(refused);
+    await expect(colyseus.sdk.create(ARENA_ROOM, arenaJoinOptions("fps"))).rejects.toMatchObject(refused);
+    await expect(colyseus.sdk.join(ARENA_ROOM, arenaJoinOptions("fps"))).rejects.toMatchObject(refused);
+    await expect(colyseus.sdk.joinById(classic.roomId, arenaJoinOptions("fps"))).rejects.toMatchObject(refused);
+    for (const bots of [true, false]) await expect(colyseus.sdk.create(PRIVATE_ARENA_ROOM, privateHostOptions(bots, "fps"))).rejects.toMatchObject(refused);
+    for (const room of ["fps", "arena-fps"]) await expect(colyseus.sdk.joinOrCreate(room, arenaJoinOptions("fps"))).rejects.toThrow();
+    expect((await matchMaker.query({})).map((room) => room.roomId)).toEqual([classic.roomId]);
+  });
+
+  it("isn't played by a Classic room either, whoever makes it", async () => {
+    await expect(matchMaker.createRoom(ARENA_ROOM, { mode: "fps" })).rejects.toMatchObject({ code: INVALID_JOIN_OPTIONS_CODE });
+  });
+});
+
 describe("matchmaking by mode (S1-T13)", () => {
   it("puts clients with the same mode in the same room and keeps different modes apart", async () => {
     const a = await join(arenaJoinOptions(CORE_MODE));
     const b = await join(arenaJoinOptions(CORE_MODE));
-    const c = await join(arenaJoinOptions("duel"));
+    const c = await join(arenaJoinOptions("e2e-duel"));
     expect(b.roomId).toBe(a.roomId);
     expect(c.roomId).not.toBe(a.roomId);
     expect(colyseus.getRoomById<ArenaMatchRoom>(a.roomId).state.mode).toBe(CORE_MODE);
-    expect(colyseus.getRoomById<ArenaMatchRoom>(c.roomId).state.mode).toBe("duel");
+    expect(colyseus.getRoomById<ArenaMatchRoom>(c.roomId).state.mode).toBe("e2e-duel");
     expect(colyseus.getRoomById(a.roomId).clients).toHaveLength(2);
   });
 
