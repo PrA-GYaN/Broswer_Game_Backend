@@ -47,6 +47,16 @@ export function checkMatchEnd(state: GameState): GameState {
 }
 
 /**
+ * Ends a match that nobody watches any more, because every human has left, so that it
+ * has standings. If the next tick would have ended it by the rules, that is how it ends.
+ */
+export function abandonMatch(state: GameState): GameState {
+  const next = checkMatchEnd({ ...state, tick: state.tick + 1 });
+  if (!next.match || next.match.end) return next;
+  return { ...next, match: { ...next.match, end: { tick: next.tick, reason: "abandoned" } } };
+}
+
+/**
  * Every participant's score, and once the match is over their placement, sorted
  * by id. Until then the score is what they have so far.
  *

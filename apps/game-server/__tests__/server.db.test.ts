@@ -1,6 +1,7 @@
 /**
  * The whole game server with a real Postgres and Redis (S5): sessions, sign-in,
- * tokens, bans, the admin commands, private room codes, limits and origins.
+ * tokens, bans, the admin commands, private room codes, limits and origins; and from
+ * Sprint 6 guests who sign in, the read APIs and the live stats.
  */
 import { createServer } from "node:net";
 import { Client } from "@colyseus/sdk";
@@ -14,9 +15,14 @@ import {
   arenaJoinOptions,
   arenaStateSchema,
   gameTokenResponseSchema,
+  leaderboardResponseSchema,
+  matchDetailSchema,
+  matchHistoryResponseSchema,
   privateHostOptions,
   privateJoinOptions,
+  profileResponseSchema,
   roomLookupResponseSchema,
+  statsResponseSchema,
 } from "@pragyan0000/arena-protocol";
 import { eq } from "drizzle-orm";
 import { Redis } from "ioredis";
@@ -26,6 +32,9 @@ import { createScrub } from "../src/access/scrub.js";
 import { runAdminCommand } from "../src/admin/commands.js";
 import { createGameServer, type GameServerHandle } from "../src/app.js";
 import { createLogger, setRootLogger } from "../src/logger.js";
+import { resultOf } from "./results-helpers.js";
+import { submitResult } from "../src/results/sink.js";
+import "../e2e/fake-github.mjs";
 import { newKeyPair } from "./access-helpers.js";
 
 const SITE = "https://play.example";
@@ -335,6 +344,205 @@ describe("limits over HTTP (R30-26-00)", () => {
   it("break off a body over 16 KB", async () => {
     await expect(post("/api/auth/sign-in/anonymous", { body: { x: "x".repeat(200_000) } })).rejects.toThrow();
   });
+});
+
+/** Signs in with GitHub as `login`, starting from a guest's session. e2e/fake-github.mjs is GitHub. */
+async function signInWithGitHub(login: string, session?: string) {
+  const start = await post("/api/auth/sign-in/social", { ...(session ? { session } : {}), body: { provider: "github", callbackURL: `${SITE}/play` } });
+  const cookiesOf = (headers: Headers) => headers.getSetCookie().map((cookie) => cookie.split(";")[0]).join("; ");
+  const state = new URL(start.json.url).searchParams.get("state")!;
+  const back = await call(`/api/auth/callback/github?code=${login}&state=${encodeURIComponent(state)}`, { headers: { cookie: cookiesOf(start.headers) } });
+  const cookie = cookiesOf(back.headers);
+  const who = await call("/api/auth/get-session", { headers: { cookie } });
+  return { status: back.status, location: back.headers.get("location"), cookie, user: who.json?.user as { id: string; username: string; name: string } | undefined };
+}
+/** Of this run alone: leaderboards in a shared Redis outlive a run. */
+const MODE = `run-${Date.now().toString(36)}`;
+/** Hands in a finished match, as a room does, and waits until it is recorded. */
+async function play(...players: Parameters<typeof resultOf>[0]) {
+  const result = resultOf(players, { mode: MODE });
+  submitResult(result);
+  await expect.poll(async () => (await call(`/api/matches/${result.id}`)).status).toBe(200);
+  return result;
+}
+const userExists = async (id: string) => (await db.select().from(schema.user).where(eq(schema.user.id, id))).length === 1;
+
+describe("a guest who signs in with GitHub (AUTH-07, R80-07-00)", () => {
+  it("finds matches and rating on the account, and the account on the leaderboards", async () => {
+    const [player, other] = [await guest(), await guest()];
+    const first = await play(player.userId, other.userId, null);
+    const second = await play(other.userId, player.userId);
+    const { status, location, user } = await signInWithGitHub("nova", player.session);
+    expect([status, location]).toEqual([302, `${SITE}/play`]);
+    expect(user!.username).toMatch(/^nova-\d{6}$/);
+    expect(await userExists(player.userId)).toBe(false);
+
+    const profile = profileResponseSchema.parse((await call(`/api/users/${user!.username.toUpperCase()}`)).json);
+    expect(profile).toMatchObject({ username: user!.username, name: "nova", ratings: [{ mode: MODE, matches: 2 }], stats: { matches: 2, wins: 1, averagePlacement: 1.5 } });
+    const history = matchHistoryResponseSchema.parse((await call(`/api/users/${user!.username}/matches`)).json);
+    expect(history.matches.map((m) => m.matchId)).toEqual([second.id, first.id]);
+    expect(history.nextCursor).toBeNull();
+    for (const m of history.matches) expect(m.participants.find((p) => p.id === m.you)!.username).toBe(user!.username);
+
+    for (const period of ["global", "weekly"]) {
+      await expect.poll(async () => leaderboardResponseSchema.parse((await call(`/api/leaderboard?mode=${MODE}&period=${period}`)).json).entries.map((e) => e.username)).toEqual([user!.username]);
+    }
+    const [entry] = leaderboardResponseSchema.parse((await call(`/api/leaderboard?mode=${MODE}`)).json).entries;
+    expect(entry).toEqual({ rank: 1, username: user!.username, name: "nova", score: profile.ratings[0]!.rating });
+  });
+
+  it("keeps the rating the account has, when they come back as another guest", async () => {
+    const [player, other] = [await guest(), await guest()];
+    const before = await signInWithGitHub("nova");
+    const rating = async () => profileResponseSchema.parse((await call(`/api/users/${before.user!.username}`)).json).ratings;
+    const kept = await rating();
+    await play(player.userId, other.userId);
+    const { user } = await signInWithGitHub("nova", player.session);
+    expect(user!.id).toBe(before.user!.id);
+    expect(await rating()).toEqual(kept);
+    expect(profileResponseSchema.parse((await call(`/api/users/${user!.username}`)).json).stats.matches).toBe(3);
+  });
+
+  it("takes a ban along (R80-08-00)", async () => {
+    const cheat = await guest();
+    const start = await signInWithGitHub("cheater");
+    expect((await admin("ban", cheat.userId, "--reason", "aimbot")).message).toContain("is banned for good");
+    const { cookie, user } = await signInWithGitHub("cheater", cheat.session);
+    expect(user!.id).toBe(start.user!.id);
+    expect((await post("/api/game-token", { headers: { cookie } })).json.error).toBe("banned");
+    expect(await userExists(cheat.userId)).toBe(false);
+  });
+
+  it("loses nothing when the move fails, and can try again (R80-09-00)", async () => {
+    const player = await guest();
+    const match = await play(player.userId, null);
+    await pool.query("ALTER TABLE guest_links RENAME TO guest_links_gone");
+    try {
+      const failed = await signInWithGitHub("unlucky", player.session);
+      expect(failed.status).toBe(500);
+      expect(failed.user).toBeUndefined();
+    } finally {
+      await pool.query("ALTER TABLE guest_links_gone RENAME TO guest_links");
+    }
+    expect(await userExists(player.userId)).toBe(true);
+    await tokenOf(player.session); // still signed in as the guest
+    const { user } = await signInWithGitHub("unlucky", player.session);
+    const history = matchHistoryResponseSchema.parse((await call(`/api/users/${user!.username}/matches`)).json);
+    expect(history.matches.map((m) => m.matchId)).toEqual([match.id]);
+  });
+
+  it("can't be deleted while they have results (AUTH-08), and can't choose a username", async () => {
+    const player = await guest();
+    await play(player.userId, null);
+    expect((await post("/api/auth/update-user", { session: player.session, body: { username: "admin" } })).status).toBe(400);
+    expect((await post("/api/auth/delete-anonymous-user", { session: player.session })).status).toBe(500);
+    expect(await userExists(player.userId)).toBe(true);
+  });
+});
+
+describe("the read APIs (API-01 to API-04)", () => {
+  it("show a match with bots labelled, guests as \"Guest\", and nobody's user id or address (R80-14-00, R40-04-00)", async () => {
+    const [player, { user }] = [await guest("Secret Name"), await signInWithGitHub("vega")];
+    const { id } = await play(user!.id, null, player.userId);
+    const response = await call(`/api/matches/${id}`);
+    const { participants } = matchDetailSchema.parse(response.json);
+    expect(participants.map((p) => [p.name, p.bot, p.username])).toEqual([
+      ["vega", false, user!.username],
+      ["[BOT] Rook", true, null],
+      ["Guest", false, null],
+    ]);
+    const all = [response, await call(`/api/users/${user!.username}`), await call(`/api/users/${user!.username}/matches`), await call(`/api/leaderboard?mode=${MODE}`)].map((r) => JSON.stringify(r.json)).join();
+    for (const secret of [player.userId, user!.id, "Secret Name", "example.test"]) expect(all).not.toContain(secret);
+    expect(response.headers.get("access-control-allow-origin")).toBe(SITE);
+  });
+
+  it("page through leaderboards and histories (R80-11-00, R80-13-00)", async () => {
+    const accounts = await Promise.all(Array.from({ length: 23 }, async (_, i) => {
+      const id = `page-${i}`;
+      await db.insert(schema.user).values({ id, name: `Page ${i}`, username: id, email: `${id}@example.test` });
+      return id;
+    }));
+    await redis.zadd("lb:global:paged", ...accounts.flatMap((id, i) => [i / 7, id]));
+    const page = async (query: string) => leaderboardResponseSchema.parse((await call(`/api/leaderboard?mode=paged${query}`)).json);
+    const first = await page("");
+    expect([first.entries.length, first.total, first.limit]).toEqual([20, 23, 20]);
+    expect(first.entries[0]).toEqual({ rank: 1, username: "page-22", name: "Page 22", score: 22 / 7 });
+    expect((await page("&page=2")).entries.map((e) => e.rank)).toEqual([21, 22, 23]);
+    expect((await page("&limit=100")).entries).toHaveLength(23);
+    expect(await page("&page=9")).toMatchObject({ entries: [], total: 23 }); // R85-11-00
+    expect(await page("&period=weekly")).toMatchObject({ entries: [], total: 0 });
+
+    const played: string[] = [];
+    for (let i = 0; i < 5; i++) played.unshift((await play("page-0", null)).id);
+    const seen: string[] = [];
+    for (let cursor = ""; ; ) {
+      const { matches, nextCursor } = matchHistoryResponseSchema.parse((await call(`/api/users/page-0/matches?limit=2${cursor}`)).json);
+      seen.push(...matches.map((m) => m.matchId));
+      if (!nextCursor) break;
+      cursor = `&cursor=${nextCursor}`;
+    }
+    expect(seen).toEqual(played);
+  });
+
+  it("refuse what isn't valid, and say what doesn't exist (R80-17-00, R85-12-00)", async () => {
+    const { user } = await signInWithGitHub("vega");
+    const foreign = await play((await guest()).userId, null);
+    const unknown = "01980a3c-5e1f-7a2b-8c3d-4e5f60718293";
+    const history = `/api/users/${user!.username}/matches`;
+    for (const path of [
+      "/api/leaderboard?limit=101",
+      "/api/leaderboard?limit=0",
+      "/api/leaderboard?page=x",
+      "/api/leaderboard?period=monthly",
+      "/api/leaderboard?mode=A%20B",
+      "/api/leaderboard?mode=ffa&mode=duel",
+      "/api/leaderboard?sort=name",
+      "/api/users/a%20b",
+      "/api/users/%E0%A4%A",
+      "/api/matches/1",
+      `${history}?cursor=1`,
+      `${history}?cursor=${unknown}`,
+      `${history}?cursor=${foreign.id}`,
+      `${history}?limit=1000`,
+    ]) {
+      const { status, json } = await call(path);
+      expect([path, status, apiErrorSchema.parse(json).error]).toEqual([path, 400, "invalid_request"]);
+    }
+    for (const path of ["/api/users/nobody-123456", "/api/users/nobody-123456/matches", `/api/matches/${unknown}`]) {
+      const { status, json } = await call(path);
+      expect([path, status, apiErrorSchema.parse(json).error]).toEqual([path, 404, "not_found"]);
+    }
+  });
+
+  it("count towards the limit for the API (R40-05-00)", async () => {
+    await call("/api/leaderboard", { headers: { "x-test-ip": "10.8.8.8" } });
+    expect((await redis.keys("ratelimit:api:10.8.8.8:*")).length).toBeGreaterThan(0);
+  });
+});
+
+describe("live stats (API-05, API-06, R80-15-00)", () => {
+  it("count this process on /stats and all of them on /api/stats, which stays the same for 10 s", async () => {
+    const read = async (path: string) => statsResponseSchema.parse((await call(path)).json);
+    // Rooms of the tests before may still be closing.
+    await expect.poll(() => read("/stats"), { timeout: 30_000, interval: 500 }).toEqual({ humans: 0, bots: 0, rooms: 0 });
+    await redis.del("stats:ccu");
+    expect(await read("/api/stats")).toEqual({ humans: 0, bots: 0, rooms: 0 });
+    const room = await clientWith(await tokenOf((await guest()).session)).joinOrCreate(ARENA_ROOM, arenaJoinOptions("stats"));
+    expect(await read("/stats")).toEqual({ humans: 1, bots: 0, rooms: 1 });
+    // Another process, and one that has stopped.
+    await redis.set("stats:process:other", JSON.stringify({ humans: 3, bots: 4, rooms: 2 }), "EX", 15);
+    await redis.sadd("stats:processes", "other", "stopped");
+    expect(await read("/api/stats")).toEqual({ humans: 0, bots: 0, rooms: 0 });
+    expect(await redis.ttl("stats:ccu")).toBeGreaterThan(0);
+    expect(await redis.ttl("stats:ccu")).toBeLessThanOrEqual(10);
+    await redis.del("stats:ccu"); // 10 s later
+    expect(await read("/api/stats")).toEqual({ humans: 4, bots: 4, rooms: 3 });
+    expect(await redis.sismember("stats:processes", "stopped")).toBe(0);
+    // It reports itself for the others, with a time after which that no longer counts (R85-13-00).
+    await expect.poll(async () => (await redis.mget(await redis.keys("stats:process:*"))).map((v) => JSON.parse(v!)), { timeout: 7_000 }).toContainEqual({ humans: 1, bots: 0, rooms: 1 });
+    for (const key of await redis.keys("stats:process:*")) expect(await redis.ttl(key)).toBeGreaterThan(0);
+    await room.leave();
+  }, 45_000);
 });
 
 describe("everything the server has logged in this file (R40-06-00, R80-16-00)", () => {

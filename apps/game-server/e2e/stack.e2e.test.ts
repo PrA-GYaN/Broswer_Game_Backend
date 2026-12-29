@@ -20,9 +20,14 @@ import {
   arenaJoinOptions,
   arenaStateSchema,
   gameTokenResponseSchema,
+  leaderboardResponseSchema,
+  matchDetailSchema,
+  matchHistoryResponseSchema,
   privateHostOptions,
   privateJoinOptions,
+  profileResponseSchema,
   roomLookupResponseSchema,
+  statsResponseSchema,
   type ArenaStateSnapshot,
 } from "@pragyan0000/arena-protocol";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -63,6 +68,10 @@ async function clientOf(guest: string): Promise<Client> {
   client.auth.token = gameTokenResponseSchema.parse(await res.json()).token;
   return client;
 }
+
+/** The match that guests a (who won) and b played to the end, and its mode, which is of this run alone. */
+const played = { mode: `e2e-full-${Date.now().toString(36)}`, matchId: "" };
+const read = (path: string, headers: Record<string, string> = {}) => fetch(`${GAME_SERVER_HTTP}${path}`, { headers });
 
 /** The first full state a client receives. */
 async function stateOf(room: { state: unknown }): Promise<ArenaStateSnapshot> {
@@ -140,7 +149,7 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
   // Against production (E2E_GAME_SERVER_URL) it is a check, not the round between humans of R80-10-00.
   // In a private room without bots, so that the match is over once one of the two is out.
   it("plays a full match between two clients in a private room, from the code until the room is gone (S4, S5)", { timeout: 120_000 }, async () => {
-    const a = await (await clientOf("a")).create(PRIVATE_ARENA_ROOM, privateHostOptions(false));
+    const a = await (await clientOf("a")).create(PRIVATE_ARENA_ROOM, privateHostOptions(false, played.mode));
     const { roomCode } = await stateOf(a);
     const friend = await clientOf("b");
     const lookUp = async () => (await fetch(`${GAME_SERVER_HTTP}/api/rooms/${roomCode}`, { headers: { authorization: `Bearer ${friend.auth.token}` } })).json();
@@ -178,6 +187,7 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
       expect(last.phase).toBe("ended");
       const endedAt = performance.now();
       expect(last.matchId).toBe(matchId);
+      played.matchId = matchId;
       expect(last.scores[a.sessionId]).toMatchObject({ eliminations: 1, placement: 1 });
       expect(last.scores[b.sessionId]).toMatchObject({ eliminations: 0, placement: 2 });
 
@@ -193,6 +203,21 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
     } finally {
       await leave(a, b);
     }
+  });
+
+  it("has recorded that match, and shows its guests as \"Guest\" (S6)", async () => {
+    expect(played.matchId).not.toBe("");
+    await expect.poll(async () => (await read(`/api/matches/${played.matchId}`)).status, { timeout: 10_000 }).toBe(200);
+    const match = matchDetailSchema.parse(await (await read(`/api/matches/${played.matchId}`)).json());
+    expect(match).toMatchObject({ mode: played.mode, endReason: "elimination" });
+    expect(match.participants.map((p) => [p.name, p.username, p.placement, p.eliminations])).toEqual([["Guest", null, 1, 1], ["Guest", null, 2, 0]]);
+    expect(match.participants.every((p) => p.ratingAfter !== null)).toBe(true);
+    // Guests are not on the leaderboard.
+    expect(leaderboardResponseSchema.parse(await (await read(`/api/leaderboard?mode=${played.mode}`)).json()).entries).toEqual([]);
+  });
+
+  it("reports how many are playing (S6)", async () => {
+    for (const path of ["/stats", "/api/stats"]) expect(statsResponseSchema.safeParse(await (await read(path)).json()).success).toBe(true);
   });
 
   // Also run this against Render: its proxy may never pass on the close handshake (S2-T13).
@@ -215,5 +240,31 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
     await expect(
       (await clientOf("a")).joinOrCreate(ARENA_ROOM, { ...arenaJoinOptions(), protocolVersion: PROTOCOL_VERSION + 1 }),
     ).rejects.toMatchObject({ code: PROTOCOL_MISMATCH_CODE, message: expect.stringMatching(/refresh/) });
+  });
+
+  // Last, because guest a is gone afterwards. Needs a server that runs with e2e/fake-github.mjs, as in CI. Production has the real GitHub.
+  it.runIf(process.env.E2E_FAKE_GITHUB)("lets the winner keep match and rating when they sign in with GitHub, and puts them on the leaderboard (S6)", async () => {
+    const login = `e2e-${Date.now().toString(36).slice(-8)}`;
+    const start = await fetch(`${GAME_SERVER_HTTP}/api/auth/sign-in/social`, {
+      method: "POST",
+      headers: { origin: ORIGIN, "content-type": "application/json", authorization: `Bearer ${await sessionOf("a")}` },
+      body: JSON.stringify({ provider: "github", callbackURL: ORIGIN }),
+    });
+    const cookies = (res: Response) => res.headers.getSetCookie().map((cookie) => cookie.split(";")[0]).join("; ");
+    const state = new URL(((await start.json()) as { url: string }).url).searchParams.get("state")!;
+    const back = await fetch(`${GAME_SERVER_HTTP}/api/auth/callback/github?code=${login}&state=${encodeURIComponent(state)}`, { redirect: "manual", headers: { cookie: cookies(start) } });
+    expect(back.headers.get("location")).toBe(ORIGIN);
+    const { user } = (await (await read("/api/auth/get-session", { cookie: cookies(back) })).json()) as { user: { username: string } };
+
+    const profile = profileResponseSchema.parse(await (await read(`/api/users/${user.username}`)).json());
+    expect(profile.name).toBe(login);
+    expect(profile.ratings).toContainEqual({ mode: played.mode, matches: 1, rating: expect.any(Number) });
+    const history = matchHistoryResponseSchema.parse(await (await read(`/api/users/${user.username}/matches`)).json());
+    // Also matches that a left halfway in other tests.
+    expect(history.matches.map((m) => m.matchId)).toContain(played.matchId);
+    expect(profile.stats.matches).toBe(history.matches.length);
+    for (const period of ["global", "weekly"]) {
+      await expect.poll(async () => leaderboardResponseSchema.parse(await (await read(`/api/leaderboard?mode=${played.mode}&period=${period}`)).json()).entries).toMatchObject([{ rank: 1, username: user.username }]);
+    }
   });
 });

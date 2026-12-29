@@ -1,15 +1,16 @@
-/** The HTTP API next to Colyseus' own routes: sessions, game tokens and private room codes. Shapes: arena-protocol's api.ts. */
-import { ServerError, matchMaker } from "@colyseus/core";
+/** The HTTP API next to Colyseus' own routes: sessions, game tokens, private room codes and the read APIs. Shapes: arena-protocol's api.ts. */
+import { matchMaker } from "@colyseus/core";
 import type { Ban } from "@arena/db";
 import { roomCodeSchema, type ApiErrorCode, type GameTokenResponse, type RoomLookupResponse } from "@pragyan0000/arena-protocol";
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import express, { type Application, type Request, type Response } from "express";
 import { z } from "zod";
-import { rootLogger } from "../logger.js";
 import { authorisePlayer, bannedMessage } from "./access.js";
 import type { Auth } from "./auth.js";
 import type { GameTokens } from "./gameToken.js";
-import { refuse, tooMany, unavailable, type RateLimiter } from "./httpGate.js";
+import { refuse, tooMany, type RateLimiter } from "./httpGate.js";
+import { registerReadApi, type ReadServices } from "./readApi.js";
+import { answer, fail, send } from "./respond.js";
 import type { RoomCodes } from "./roomCodes.js";
 
 export interface ApiServices {
@@ -18,6 +19,7 @@ export interface ApiServices {
   readonly activeBan: (userId: string) => Promise<Ban | undefined>;
   readonly limiter: RateLimiter;
   readonly roomCodes: Pick<RoomCodes, "find">;
+  readonly read: ReadServices;
 }
 
 /** What a private room says about itself when somebody looks up its code. */
@@ -32,7 +34,7 @@ const CODE_ERRORS = {
   started: [409, "room_started", "The match in this room has already started."],
 } as const satisfies Record<string, readonly [number, ApiErrorCode, string]>;
 
-export function registerApi(app: Application, { auth, tokens, activeBan, limiter, roomCodes }: ApiServices): void {
+export function registerApi(app: Application, { auth, tokens, activeBan, limiter, roomCodes, read }: ApiServices): void {
   // Better Auth reads the request body itself, so it comes before any body parser.
   app.all("/api/auth/*path", toNodeHandler(auth));
 
@@ -63,6 +65,8 @@ export function registerApi(app: Application, { auth, tokens, activeBan, limiter
     return status === "open" ? send(res, { roomId: found.roomId } satisfies RoomLookupResponse) : refuseCode(status);
   }));
 
+  registerReadApi(app, read);
+
   // Everything else under /api, and bodies express.json could not read.
   app.use("/api", (_req, res) => fail(res, 404, "not_found", "There is nothing here."));
   app.use("/api", (error: { status?: number }, _req: Request, res: Response, next: (error: unknown) => void) =>
@@ -74,29 +78,4 @@ async function joinStatusOf(roomId: string): Promise<JoinStatus | "closed"> {
   if ((await matchMaker.query({ roomId })).length === 0) return "closed";
   // The room may be on another server process, or go away while we ask.
   return matchMaker.remoteRoomCall<never>(roomId, "joinStatus" as never).catch(() => "closed") as Promise<JoinStatus | "closed">;
-}
-
-function send(res: Response, body: object): void {
-  res.setHeader("cache-control", "no-store");
-  res.json(body);
-}
-
-function fail(res: Response, status: number, error: ApiErrorCode, message: string): void {
-  refuse(res, { status, error, message });
-}
-
-const ERROR_OF_STATUS: Record<number, ApiErrorCode> = { 401: "unauthorized", 403: "banned" };
-
-/** Runs a handler. A check that can't be made refuses the request: no database, no access. */
-function answer(handler: (req: Request, res: Response) => Promise<void>) {
-  return async (req: Request, res: Response): Promise<void> => {
-    try {
-      await handler(req, res);
-    } catch (error) {
-      const known = error instanceof ServerError ? ERROR_OF_STATUS[error.code] : undefined;
-      if (known) return fail(res, (error as ServerError).code, known, (error as ServerError).message);
-      rootLogger().error({ err: error, component: "api", path: req.route?.path }, "request failed: refusing it");
-      refuse(res, unavailable);
-    }
-  };
 }

@@ -41,7 +41,7 @@ export {
 } from "./constants.js";
 export { applyActions, castLaser, hitboxOf, hurtPlayer, isShielded } from "./combat.js";
 export { resolveCollisions } from "./collision.js";
-export { checkMatchEnd, standings, startMatch, updateMatch } from "./match.js";
+export { abandonMatch, checkMatchEnd, standings, startMatch, updateMatch } from "./match.js";
 export { movePlayer } from "./move.js";
 export { nextRandom, type RngState } from "./rng.js";
 export {

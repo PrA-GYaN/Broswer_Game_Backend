@@ -20,6 +20,12 @@ export const user = pgTable("user", {
   id: text("id").primaryKey(),
   /** The display name. */
   name: text("name").notNull(),
+  /**
+   * Names an account in the address of its profile. Always lower case, so it is unique
+   * whatever case people type. Null for guests, and for an account made before Sprint 6
+   * until assignMissingUsernames has run.
+   */
+  username: text("username").unique(),
   /** A made-up address for guests. */
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").notNull().default(false),
@@ -100,14 +106,31 @@ export const bans = pgTable(
   (t) => [index("bans_user_id_idx").on(t.userId)],
 ).enableRLS();
 
-/** Every ban, unban and kick. `target` is a user id, without a foreign key: the log outlives the user. */
+/**
+ * Guests who became an account. The guest's row in "user" is deleted, so there is no
+ * foreign key to it: a match they were still playing arrives under the guest's id and
+ * is recorded for the account.
+ */
+export const guestLinks = pgTable(
+  "guest_links",
+  {
+    guestId: text("guest_id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("guest_links_user_id_idx").on(t.userId)],
+).enableRLS();
+
+/** Every ban, unban, kick and leaderboard rebuild. `target` is a user id, without a foreign key: the log outlives the user. */
 export const adminAuditLog = pgTable(
   "admin_audit_log",
   {
     id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
     /** The operator. */
     actor: text("actor").notNull(),
-    action: text("action", { enum: ["ban", "unban", "kick"] }).notNull(),
+    action: text("action", { enum: ["ban", "unban", "kick", "lb:rebuild"] }).notNull(),
     target: text("target").notNull(),
     details: jsonb("details").$type<Record<string, unknown>>().notNull(),
     createdAt: createdAt(),
@@ -115,7 +138,7 @@ export const adminAuditLog = pgTable(
   (t) => [index("admin_audit_log_target_idx").on(t.target, t.createdAt), index("admin_audit_log_created_at_idx").on(t.createdAt)],
 ).enableRLS();
 
-// --- Results. Nothing writes these yet: recording matches is Sprint 6. ---------
+// --- Results: written by results.ts and guests.ts. ----------------------------
 
 export const matches = pgTable("matches", {
   /** UUIDv7, so ids sort by time. */
@@ -127,6 +150,7 @@ export const matches = pgTable("matches", {
   startedAt: time("started_at").notNull(),
   endedAt: time("ended_at").notNull(),
   durationMs: integer("duration_ms").notNull(),
+  /** game-core's MatchEndReason. */
   endReason: text("end_reason").notNull(),
   humanCount: smallint("human_count").notNull(),
   botCount: smallint("bot_count").notNull(),
@@ -140,15 +164,19 @@ export const matchPlayers = pgTable(
       .notNull()
       .references(() => matches.id, { onDelete: "cascade" }),
     slot: smallint("slot").notNull(),
-    /** Null for a bot. RESTRICT: deleting a user must never silently delete their results (SRS §9.1). */
+    /**
+     * Null for a bot, and for a human who no longer has a user (see results.ts), who
+     * has no bot_name either. RESTRICT: deleting a user must never silently delete their results (SRS §9.1).
+     */
     userId: text("user_id").references(() => user.id, { onDelete: "restrict" }),
-    /** Null for a human. */
+    /** With its [BOT] label. Null for a human. */
     botName: text("bot_name"),
     placement: smallint("placement").notNull(),
     score: integer("score").notNull(),
     eliminations: integer("eliminations").notNull(),
     deaths: smallint("deaths").notNull(),
     damageDealt: integer("damage_dealt").notNull(),
+    /** Rating ordinals. Both null when the match didn't change the player's rating. */
     ratingBefore: doublePrecision("rating_before"),
     ratingAfter: doublePrecision("rating_after"),
   },

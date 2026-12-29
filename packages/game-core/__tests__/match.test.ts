@@ -21,6 +21,7 @@ import {
   ZONE_DAMAGE_PER_TICK,
   ZONE_RADII,
   ZONE_SHRINK_INTERVAL_TICKS,
+  abandonMatch,
   checkMatchEnd,
   createPlayer,
   createState,
@@ -427,5 +428,32 @@ describe("hashState covers the match (R50-07-00)", () => {
   it("all of them differently", () => {
     expect(hashState(withMatch({ end: { tick: 1, reason: "time" } }))).not.toBe(hashState(withMatch({ end: { tick: 1, reason: "elimination" } })));
     expect(hashState({ ...base })).toBe(hashState(base));
+  });
+});
+
+describe("a match that every human has left (R30-03-00)", () => {
+  it("ends there, with the others ahead of those who left", () => {
+    let state = ticks(safeMatch("bot-1", "bot-2", "human"), 5 * SECOND);
+    state = abandonMatch(removePlayer(state, "human"));
+    expect(state.match!.end).toEqual({ tick: 5 * SECOND + 1, reason: "abandoned" });
+    expect(standings(state).map(({ id, placement, deaths }) => [id, placement, deaths])).toEqual([
+      ["bot-1", 1, 0],
+      ["bot-2", 1, 0],
+      ["human", 3, 1],
+    ]);
+  });
+
+  it("ends by the rules if they apply: with one player left, or none", () => {
+    const one = abandonMatch(removePlayer(safeMatch("bot-1", "human"), "human"));
+    expect(one.match!.end!.reason).toBe("elimination");
+    const none = abandonMatch(removePlayer(removePlayer(safeMatch("a", "b"), "a"), "b"));
+    expect(none.match!.end!.reason).toBe("elimination");
+    expect(standings(none).map((s) => s.placement)).toEqual([1, 1]);
+  });
+
+  it("changes nothing about a match that is over, or that never started", () => {
+    const over = ticks(safeMatch("a"), 1);
+    expect(abandonMatch(over).match).toEqual(over.match);
+    expect(abandonMatch(createState(1)).match).toBeNull();
   });
 });

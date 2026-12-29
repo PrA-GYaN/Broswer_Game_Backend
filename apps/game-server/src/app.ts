@@ -23,9 +23,13 @@ import { RoomCodes } from "./access/roomCodes.js";
 import { serveKicks } from "./admin/kickChannel.js";
 import { PROCESS_MACHINE_KEY, createFlyReplayHandler } from "./fly-routing.js";
 import { rootLogger } from "./logger.js";
+import { startMaintenance } from "./maintenance.js";
+import { ResultRecorder } from "./results/recorder.js";
+import { setResultSink } from "./results/sink.js";
 import { ArenaMatchRoom, DEFAULT_ROOM_SETTINGS, type ArenaRoomSettings } from "./rooms/ArenaMatchRoom.js";
 import { PrivateArenaRoom } from "./rooms/PrivateArenaRoom.js";
 import { releaseFrom } from "./sentry.js";
+import { LiveStats, processStats } from "./stats/liveStats.js";
 
 export interface GameServerHandle {
   server: Server;
@@ -72,11 +76,15 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
   const limiter = new RateLimiter(redis, env);
   const banOf = (userId: string) => activeBan(db, userId);
   setAccess({ tokens, activeBan: banOf, roomCodes });
-  const auth = createAuth(env, db, rootLogger());
+  const recorder = new ResultRecorder(db, redis, rootLogger());
+  setResultSink((result) => recorder.record(result));
+  const auth = createAuth(env, db, rootLogger(), (accountId, matchIds) => recorder.guestUpgraded(accountId, matchIds));
+  const stats = new LiveStats(redis, () => matchMaker.processId);
 
   const httpServer = createServer();
   new HttpGate(limiter, env).protect(httpServer);
   let kicks: Awaited<ReturnType<typeof serveKicks>> | undefined;
+  let maintenance: ReturnType<typeof startMaintenance> | undefined;
 
   const beforeUpgrade = createFlyReplayHandler(
     env.FLY_MACHINE_ID,
@@ -113,7 +121,12 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
           release: releaseFrom(env) ?? null,
         });
       });
-      registerApi(app, { auth, tokens, activeBan: banOf, limiter, roomCodes });
+      registerApi(app, { auth, tokens, activeBan: banOf, limiter, roomCodes, read: { db, redis, stats } });
+      // Only this process. /api/stats has the total.
+      app.get("/stats", (_req, res) => {
+        res.setHeader("cache-control", "no-store");
+        res.json(processStats());
+      });
       app.get("/", (_req, res) => {
         res.type("text/plain").send("Project Arena game server");
       });
@@ -124,6 +137,8 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
       // Record processId -> machine so any machine can fly-replay to this one.
       await presence.hset(PROCESS_MACHINE_KEY, matchMaker.processId, env.FLY_MACHINE_ID ?? "local");
       kicks = await serveKicks(redis);
+      stats.start();
+      maintenance = startMaintenance(db, redis, rootLogger());
     },
   });
 
@@ -133,6 +148,9 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
     state.draining = true;
     await presence.hdel(PROCESS_MACHINE_KEY, matchMaker.processId).catch(() => undefined);
     await kicks?.stop();
+    maintenance?.stop();
+    await stats.stop();
+    recorder.stop();
     redis.disconnect();
     await pool.end().catch(() => undefined);
     // Send any queued Sentry events before the process exits.

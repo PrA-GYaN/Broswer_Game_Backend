@@ -4,7 +4,7 @@ The server side of Project Arena, a real-time multiplayer browser arena game: th
 
 The website and browser game client live in the frontend repository, [Broswer_Game_Frontend](https://github.com/PrA-GYaN/Broswer_Game_Frontend).
 
-**Status:** Sprint 5 (M3, server side): a lone player gets a full match with bots, joining needs a game token from a guest or Google/GitHub session, and private rooms open with a code. Underneath: 3-minute matches with a shrinking safe zone, pickups and scores, combat with lag compensation, input credits, message limits and reconnection.
+**Status:** Sprint 6 (M4, server side): finished matches are recorded, humans have ratings, accounts have leaderboards, profiles and a match history, and guests keep their results when they sign in. A lone player gets a full match with bots, joining needs a game token from a guest or Google/GitHub session, and private rooms open with a code. Underneath: 3-minute matches with a shrinking safe zone, pickups and scores, combat with lag compensation, input credits, message limits and reconnection.
 
 > **Hosting note:** the game server was originally planned for Fly.io. It is hosted on Render's free plan until real users arrive, and then moves to Fly.io. Until then, production runs a single instance and deploys can cut a running match short (see Deployment).
 
@@ -45,6 +45,7 @@ If a required variable is missing, the server exits and names it:
 | `pnpm --filter @arena/db db:generate` | Write a new migration after a change to `packages/db/src/schema.ts` |
 | `pnpm keys:new [key id]` | Print a new session secret and game token key pair |
 | `pnpm admin ban\|unban\|kick` | Keep out or remove a player (see Moderation) |
+| `pnpm admin lb:rebuild` | Recreate the leaderboards from the database (see Results and read APIs) |
 | `pnpm e2e` | End-to-end tests against the running stack (Docker Compose services plus the game server on :2567) |
 | `pnpm build` | Build everything |
 | `pnpm audit` | Audit production dependencies |
@@ -72,9 +73,29 @@ If a required variable is missing, the server exits and names it:
 | or Google / GitHub | `POST /api/auth/sign-in/social` `{ provider, callbackURL }` through the website's own address (it forwards `/api/*` here, so that the cookies are its own), then go to the returned `url` |
 | 2. A display name, if they want another | `POST /api/auth/update-user` `{ name }`: 3 to 16 letters, digits, spaces, `_`, `-`, and no profanity |
 | 3. A game token (5 minutes) | `POST /api/game-token` → `{ token, expiresAt }` |
-| 4. Join | `client.auth.token = token`, then join. Error codes: `401` token, `403` banned, `404` room code, `409` started, `426` refresh, `429` too often, `503` try later |
+| 4. Join | `client.auth.token = token`, then join. Error codes: `401` token, `403` banned, `404` room code, `409` started, `423` in this room already, `426` refresh, `429` too often, `503` try later |
 
 Get a new token before each join. Coming back after a lost connection needs none. Other API errors are `{ error, message }` with the codes in `packages/protocol/src/api.ts`. Only websites in `ALLOWED_ORIGINS` may call the server from a browser. Requests are limited per address and counted in Redis; `/healthz` never is. When Redis or Postgres doesn't answer, nobody new gets in.
+
+A guest who signs in with Google or GitHub keeps matches and ratings, and a ban too. For that, the website sends the guest's session token as `Authorization: Bearer` with `POST /api/auth/sign-in/social`; otherwise the server can't know who the guest was. Accounts get a unique `username` for the address of their profile, which `GET /api/auth/get-session` returns.
+
+### Results and read APIs
+
+When a match ends, or every human has left it, the server records it in one transaction with the ratings (openskill; humans only, from 2 humans on), and then updates the leaderboards in Redis (accounts only). A write that fails is repeated for up to 10 minutes; after that the full result goes to Sentry and the log.
+
+| Request | Answer |
+|---|---|
+| `GET /api/leaderboard?mode=ffa&period=global&page=1&limit=20` | By rating (`global`), or by the match scores of this week, Monday to Sunday UTC (`weekly`) |
+| `GET /api/users/<username>` | Ratings and stats |
+| `GET /api/users/<username>/matches?cursor=&limit=20` | Matches, newest first. `nextCursor` leads to the next page |
+| `GET /api/matches/<id>` | One match with all participants. Bots are labelled, and guests are "Guest" |
+| `GET /api/stats` | Humans, bots and rooms on all servers, at most 10 s old. `GET /stats`: this process only |
+
+The shapes are in `packages/protocol/src/api.ts`. `limit` is at most 100. Everything else is refused with `400`, and an unknown username or match with `404`.
+
+Redis holds nothing that can't be made again. If the leaderboards are lost or wrong: `pnpm admin lb:rebuild --reason "..." --by <you>` (by default **on production**, like the commands below).
+
+Guests who are older than 30 days and have never finished a match are deleted once a day.
 
 ### Moderation
 
@@ -84,15 +105,15 @@ pnpm admin unban <user id or name> --reason "appeal" --by <you>
 pnpm admin kick  <user id or name> --reason "abuse"  --by <you>
 ```
 
-These use `DATABASE_URL` and `REDIS_URL` from the environment or else from `.env.production`, so **by default they act on production**. A ban also removes the player from their match. Every action is recorded in `admin_audit_log`. The user id of a player is in the server's logs. A banned guest can come back as a new guest.
+These use `DATABASE_URL` and `REDIS_URL` from the environment or else from `.env.production`, so **by default they act on production**. A ban also removes the player from their match. Every action is recorded in `admin_audit_log`. The user id of a player is in the server's logs. A banned guest can come back as a new guest, but signing in takes the ban along.
 
 ### Releasing `protocol` and `game-core`
 
 Bump the version in the package's `package.json` on `main`, then push a tag; `release.yml` publishes it to npm:
 
 ```bash
-git tag arena-protocol-v0.6.0 && git push origin arena-protocol-v0.6.0
-git tag arena-game-core-v0.6.0 && git push origin arena-game-core-v0.6.0
+git tag arena-protocol-v0.7.0 && git push origin arena-protocol-v0.7.0
+git tag arena-game-core-v0.7.0 && git push origin arena-game-core-v0.7.0
 ```
 
 ## Repository layout (SRS §6, backend part)
