@@ -1,5 +1,6 @@
 /** Game server entry point (PLT-06, R55-02). Listens on PORT (default 2567). */
 import { gameServerStartupSchema, loadEnvOrExit, regionFrom, resolveDrainBudget } from "@arena/config/env";
+import { countPendingMigrations } from "@arena/db";
 import { createScrub } from "./access/scrub.js";
 import { createGameServer } from "./app.js";
 import { createLogger, setRootLogger } from "./logger.js";
@@ -14,6 +15,19 @@ setRootLogger(log);
 const drain = resolveDrainBudget(env.KILL_TIMEOUT_S);
 // The drain budget only matters where deploys stop the process (Fly / production).
 if (drain.warning && (env.FLY_MACHINE_ID || env.NODE_ENV === "production")) log.warn({ drainBudgetS: drain.seconds }, drain.warning);
+
+// Render doesn't always wait for CI, which migrates the database: a push that changes
+// render.yaml deploys at once. Stopping here fails that deploy, so the running version
+// stays (R30-28-00). A database that doesn't answer is no reason to stop: the server
+// then refuses joins, and /healthz still works (R40-06-00).
+const pending = await countPendingMigrations(env.DATABASE_URL).catch((error: unknown) => {
+  log.warn({ err: error }, "could not check the database migrations");
+  return 0;
+});
+if (pending > 0) {
+  log.fatal({ pending }, "the database lacks migrations of this version: run pnpm db:migrate");
+  process.exit(1);
+}
 
 const { server } = createGameServer(env);
 
