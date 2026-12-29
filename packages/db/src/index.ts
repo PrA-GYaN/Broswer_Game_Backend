@@ -7,7 +7,12 @@ import pg from "pg";
 import * as schema from "./schema.js";
 
 export * as schema from "./schema.js";
-export { activeBan, banUser, findUsers, recordKick, recordKickOutcome, unbanUser, type Ban, type FoundUser } from "./moderation.js";
+export { activeBan, banUser, findUsers, recordKick, recordKickOutcome, recordOutcome, recordRebuild, unbanUser, type Ban, type FoundUser } from "./moderation.js";
+export { MIN_RATED_HUMANS, recordMatch, type MatchResult, type Rating, type RatingSystem, type ResultPlayer } from "./results.js";
+export { withLeaderboardLock, type LeaderboardSource, type RatingEntry, type WeeklyScore } from "./leaderboards.js";
+export { GUEST_LIFETIME_DAYS, deleteUnusedGuests, upgradeGuest, type CleanupResult } from "./guests.js";
+export { assignMissingUsernames, newUsername } from "./usernames.js";
+export { accountNames, findAccount, findMatch, matchHistory, playerProfile, type AccountName, type MatchSeat, type RecordedMatch } from "./profiles.js";
 export { countPendingMigrations, runMigrations } from "./migrations.js";
 
 export type Database = NodePgDatabase<typeof schema>;

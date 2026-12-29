@@ -25,16 +25,20 @@
  *   room for humans who join until it ends (S5, ADR-009). A bot is an entry in
  *   #bots with no Colyseus client: nothing about connections applies to it. Its
  *   inputs take the same way as a human's: #intake, queue, credits, rules.
+ * - When the match is over, or every human has left it, its result goes to the
+ *   recorder (results/sink.ts), which outlives the room.
  */
 import { randomInt } from "node:crypto";
 import { DEFAULT_INTERP_DELAY_MS } from "@arena/config/env";
 import { BOT_DIFFICULTIES, BOT_NAMES, DEFAULT_BOT_DIFFICULTY, createBotMemory, decide, type BotDifficultyName, type BotMemory } from "@arena/bot-brain";
+import type { MatchResult } from "@arena/db";
 import { ClientState, CloseCode, ServerError, validate, type Client, type Deferred } from "@colyseus/core";
 import {
   ACTION_FIRE,
   ARENA_MAP,
   LASER_DAMAGE,
   TICK_RATE,
+  abandonMatch,
   addPlayer,
   advancePlayerWithActions,
   castLaser,
@@ -52,8 +56,10 @@ import {
   updateMatch,
   type ActionResult,
   type GameState,
+  type MatchEndReason,
 } from "@pragyan0000/arena-game-core";
 import {
+  ALREADY_IN_ROOM_CODE,
   ArenaState,
   GAME_TOKEN_REJECTED_CODE,
   INPUT_MESSAGE,
@@ -77,6 +83,7 @@ import {
   type InputMsg,
   type MatchPhase,
   type MatchSummary,
+  type ParticipantSummary,
   type PingMsg,
 } from "@pragyan0000/arena-protocol";
 import type { z } from "zod";
@@ -86,6 +93,8 @@ import type { JoinStatus } from "../access/api.js";
 import { isBlocked, liveRooms } from "../admin/kickChannel.js";
 import { rootLogger } from "../logger.js";
 import { countRejection } from "../rejections.js";
+import { submitResult } from "../results/sink.js";
+import { countedRooms } from "../stats/liveStats.js";
 import { ArenaRoom, type KickReason } from "./ArenaRoom.js";
 import { InputCredits } from "./InputCredits.js";
 import { InputQueue } from "./InputQueue.js";
@@ -161,7 +170,7 @@ export const DEFAULT_ROOM_SETTINGS: ArenaRoomSettings = {
   botDifficulty: DEFAULT_BOT_DIFFICULTY,
 };
 
-/** What identifies a match, fixed when it starts. In memory only until results are stored (S6). */
+/** What identifies a match, fixed when it starts. Recorded with its result. */
 export interface MatchRecord {
   /** UUIDv7. */
   readonly id: string;
@@ -171,6 +180,7 @@ export interface MatchRecord {
   readonly mode: string;
   readonly region: string;
   readonly serverVersion: string | null;
+  readonly startedAt: Date;
 }
 
 /** What the server keeps about every participant, human or bot, besides their character. */
@@ -253,6 +263,8 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
   #botCount = 0;
   readonly #roster = new Map<string, RosterEntry>();
   #summary: MatchSummary | undefined;
+  /** The server is stopping, which ends the match without a result. */
+  #cutShort = false;
   readonly #history = new PositionHistory();
   #settings = DEFAULT_ROOM_SETTINGS;
   /** Passed from step 3 to step 4, and from step 4 to step 5, of the same tick. */
@@ -291,6 +303,7 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     this.clock.setInterval(() => this.#pingPlayers(), PING_INTERVAL_MS);
     this.log.info({ mode: mode.data, seed, tickRateHz: TICK_RATE, patchRateHz: PATCH_RATE_HZ, maxPlayers: MAX_PLAYERS }, "arena room created");
     liveRooms.add(this);
+    countedRooms.add(this);
   }
 
   /** Whether the match has yet to start, so that new players may come in. */
@@ -319,6 +332,7 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     const player = client.auth as PlayerIdentity | undefined;
     // Without an identity onAuth didn't run. Blocked: removed by an operator since it did.
     if (!player || isBlocked(player.userId)) throw new ServerError(GAME_TOKEN_REJECTED_CODE, "You can't join this room.");
+    this.#makeWayFor(player.userId);
     this.guard(client);
     this.#sim = addPlayer(this.#sim, client.sessionId);
     this.#sessions.set(client.sessionId, { ...newParticipant(player.name), userId: player.userId, client, connected: true, rtt: new RttTracker() });
@@ -327,6 +341,19 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     this.#adjustBots(); // a human takes the place of a bot (R30-05-00)
     this.#publish();
     this.#playerLog(client).info({ players: this.#sessions.size }, "player joined");
+  }
+
+  /**
+   * Nobody plays twice in one room (R85-01-00): a match has one result per user. A slot
+   * that is only held is given up for the new connection, as after reloading the page. This
+   * is before the match, so there is nothing in it to lose.
+   */
+  #makeWayFor(userId: string): void {
+    const already = [...this.#sessions.values()].find((session) => session.userId === userId);
+    if (!already) return;
+    if (already.connected) throw new ServerError(ALREADY_IN_ROOM_CODE, "You are in this room already, maybe in another tab.");
+    this.#removePlayer(already.client, { replaced: true });
+    already.hold?.reject(new Error("the player joined again"));
   }
 
   /**
@@ -389,7 +416,7 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     return theirs.length > 0;
   }
 
-  #removePlayer(client: Client, details: { code?: number | undefined; kicked?: KickReason }): void {
+  #removePlayer(client: Client, details: { code?: number | undefined; kicked?: KickReason; replaced?: boolean }): void {
     const session = this.#sessions.get(client.sessionId);
     if (!session) return;
     const log = this.#playerLog(client);
@@ -460,9 +487,21 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     return this.#match;
   }
 
+  /** For the live player counts. */
+  get occupancy(): { humans: number; bots: number } {
+    return { humans: [...this.#sessions.values()].filter((s) => s.connected).length, bots: this.#bots.size };
+  }
+
+  override onBeforeShutdown(): void {
+    this.#cutShort = true;
+    super.onBeforeShutdown();
+  }
+
   /** `phase` is `disposed` after a full match, and otherwise the phase in which everyone left or the server stopped. */
   override onDispose(): void {
     liveRooms.remove(this);
+    countedRooms.remove(this);
+    if (this.lifecycle.phase === "playing" && this.#match && !this.#cutShort) this.#abandonMatch();
     this.log.info({ serverTick: this.#sim.tick, phase: this.lifecycle.phase }, "arena room disposed");
   }
 
@@ -644,7 +683,7 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     // An explicit lock: unlike the automatic one of a full room, it stays when a player leaves.
     this.lock().catch((error: Error) => this.report(error, "lock"));
     const { region, serverVersion } = this.#settings;
-    this.#match = { id: newMatchId(), seed: this.#seed, map: ARENA_MAP.id, mode: this.state.mode, region, serverVersion };
+    this.#match = { id: newMatchId(), seed: this.#seed, map: ARENA_MAP.id, mode: this.state.mode, region, serverVersion, startedAt: new Date() };
     this.setMatchId(this.#match.id);
     this.#sim = startMatch(this.#sim);
     for (const [id, { name, userId }] of this.#sessions) this.#roster.set(id, { name, userId });
@@ -665,23 +704,43 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     const { match } = this.#sim;
     if (this.#sim === before || !match?.end) return;
     this.#enter("ended");
-    const summary = this.#summarise(match.end.reason, match.end.tick - match.startTick);
-    this.#summary = summary;
-    this.broadcast(MATCH_SUMMARY_MESSAGE, summary);
-    const participants = summary.participants.map((p) => ({ ...p, userId: this.#roster.get(p.id)!.userId }));
-    this.log.info({ reason: summary.endReason, durationMs: summary.durationMs, participants }, "match ended");
+    const { id: matchId, mode, map: mapId } = this.#match!;
+    const { reason, durationMs, participants } = this.#finish();
+    this.#summary = { matchId, mode, mapId, endReason: reason as MatchSummary["endReason"], durationMs, participants };
+    this.broadcast(MATCH_SUMMARY_MESSAGE, this.#summary);
   }
 
-  /** The result of everyone who was there at the start (S5-T08). Clients get no user ids. */
-  #summarise(endReason: MatchSummary["endReason"], playedTicks: number): MatchSummary {
-    const { id: matchId, mode, map: mapId } = this.#match!;
+  /** Every human has left, and Colyseus is closing the room under the bots: the match ends as it stands (Q-13). */
+  #abandonMatch(): void {
+    this.#sim = abandonMatch(this.#sim);
+    this.#finish();
+  }
+
+  /** The result of everyone who was there at the start (S5-T08), logged and handed in to be recorded. Clients get no user ids. */
+  #finish(): { reason: MatchEndReason; durationMs: number; participants: ParticipantSummary[] } {
+    const match = this.#match!;
+    const { startTick, end } = this.#sim.match!;
+    const { reason, tick } = end!;
+    const durationMs = Math.round(((tick - startTick) * 1000) / TICK_RATE);
     const participants = standings(this.#sim)
       .map((standing) => {
         const { name, userId } = this.#roster.get(standing.id)!;
         return { ...standing, name, bot: userId === null };
       })
       .sort((a, b) => a.placement - b.placement || (a.id < b.id ? -1 : 1));
-    return { matchId, mode, mapId, endReason, durationMs: Math.round((playedTicks * 1000) / TICK_RATE), participants };
+    this.log.info({ reason, durationMs, participants: participants.map((p) => ({ ...p, userId: this.#roster.get(p.id)!.userId })) }, "match ended");
+
+    const players = participants.map(({ id, name, bot, placement, score, eliminations, deaths, damageDealt }) => ({
+      userId: this.#roster.get(id)!.userId,
+      botName: bot ? name : null,
+      placement,
+      score,
+      eliminations,
+      deaths,
+      damageDealt,
+    }));
+    submitResult({ ...match, endedAt: new Date(), durationMs, endReason: reason, players } satisfies MatchResult);
+    return { reason, durationMs, participants };
   }
 
   /** Removes players, and bots, whose queue has kept overflowing for more than 2 s (S2-T03). */

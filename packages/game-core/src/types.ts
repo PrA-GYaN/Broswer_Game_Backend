@@ -104,8 +104,8 @@ export interface Participant {
   readonly lastHitAt: number;
 }
 
-/** `elimination`: at most one player was left. `time`: MATCH_TICKS passed. */
-export type MatchEndReason = "elimination" | "time";
+/** `elimination`: at most one player was left. `time`: MATCH_TICKS passed. `abandoned`: see abandonMatch. */
+export type MatchEndReason = "elimination" | "time" | "abandoned";
 
 export interface MatchState {
   /** The match's time is counted from here: the first tick played is startTick + 1. */

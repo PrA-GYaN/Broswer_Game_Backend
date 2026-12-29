@@ -12,7 +12,7 @@ beforeAll(async () => {
   postgres = await startTestPostgres();
   // Two deploys at once: one applies everything, the other waits and finds nothing to do (R95-01-00).
   const applied = await Promise.all([runMigrations(postgres.url), runMigrations(postgres.url)]);
-  expect(applied.sort()).toEqual([0, 1]);
+  expect(applied.sort()).toEqual([0, 2]);
   pool = createPool(postgres.url);
   db = createDatabase(pool);
 }, 180_000);
@@ -37,7 +37,7 @@ describe("migrations", () => {
 
   it("create every table with row-level security on, so Supabase's web API can't read it", async () => {
     const { rows } = await pool.query("SELECT relname, relrowsecurity FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace ORDER BY relname");
-    expect(rows.map((r) => r.relname)).toEqual(["account", "admin_audit_log", "bans", "match_players", "matches", "player_ratings", "session", "user", "verification"]);
+    expect(rows.map((r) => r.relname)).toEqual(["account", "admin_audit_log", "bans", "guest_links", "match_players", "matches", "player_ratings", "session", "user", "verification"]);
     expect(rows.every((r) => r.relrowsecurity)).toBe(true);
   });
 

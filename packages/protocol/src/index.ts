@@ -52,6 +52,7 @@ export function protocolMismatchMessage(clientVersion: unknown): string {
 
 export {
   ACCESS_UNAVAILABLE_CODE,
+  ALREADY_IN_ROOM_CODE,
   ARENA_ROOM,
   BANNED_CODE,
   CORE_MODE,
@@ -92,5 +93,30 @@ export {
 } from "./arenaState.js";
 export { ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH, ROOM_CODE_TTL_S, roomCodeSchema, roomSharePath } from "./roomCode.js";
 export { DISPLAY_NAME_MAX, DISPLAY_NAME_MIN, displayNameSchema, normalizeDisplayName } from "./displayName.js";
-export { BOT_LABEL, MATCH_SUMMARY_MESSAGE, botDisplayName, matchSummarySchema, type MatchSummary, type ParticipantSummary } from "./matchSummary.js";
-export { API_ERRORS, apiErrorSchema, gameTokenResponseSchema, roomLookupResponseSchema, type ApiError, type ApiErrorCode, type GameTokenResponse, type RoomLookupResponse } from "./api.js";
+export { BOT_LABEL, GUEST_NAME, MATCH_SUMMARY_MESSAGE, botDisplayName, matchDetailSchema, matchSummarySchema, type MatchDetail, type MatchSummary, type ParticipantSummary } from "./matchSummary.js";
+export {
+  API_ERRORS,
+  LEADERBOARD_PERIODS,
+  MAX_PAGE_SIZE,
+  PAGE_SIZE,
+  apiErrorSchema,
+  gameTokenResponseSchema,
+  leaderboardQuerySchema,
+  leaderboardResponseSchema,
+  matchHistoryQuerySchema,
+  matchHistoryResponseSchema,
+  matchIdSchema,
+  profileResponseSchema,
+  roomLookupResponseSchema,
+  statsResponseSchema,
+  usernameSchema,
+  type ApiError,
+  type ApiErrorCode,
+  type GameTokenResponse,
+  type LeaderboardPeriod,
+  type LeaderboardResponse,
+  type MatchHistoryResponse,
+  type ProfileResponse,
+  type RoomLookupResponse,
+  type StatsResponse,
+} from "./api.js";

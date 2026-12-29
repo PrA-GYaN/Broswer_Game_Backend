@@ -155,10 +155,14 @@ jobs:
           rm keys.env
           echo "BETTER_AUTH_URL=http://localhost:2567" >> "$GITHUB_ENV"
           echo "ALLOWED_ORIGINS=http://localhost:3000" >> "$GITHUB_ENV"
+          # Sign-in with GitHub, answered by e2e/fake-github.mjs inside the server process.
+          echo "GITHUB_CLIENT_ID=e2e" >> "$GITHUB_ENV"
+          echo "GITHUB_CLIENT_SECRET=e2e-not-a-secret" >> "$GITHUB_ENV"
+          echo "E2E_FAKE_GITHUB=1" >> "$GITHUB_ENV"
 
       - name: Start the game server
         run: |
-          nohup pnpm --filter @arena/game-server start > game-server.log 2>&1 &
+          NODE_OPTIONS="--import $GITHUB_WORKSPACE/apps/game-server/e2e/fake-github.mjs" nohup pnpm --filter @arena/game-server start > game-server.log 2>&1 &
           for i in $(seq 1 60); do
             curl -fsS http://localhost:2567/healthz > /dev/null && { echo "Game server is up."; exit 0; }
             sleep 1

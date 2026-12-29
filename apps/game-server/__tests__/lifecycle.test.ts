@@ -243,7 +243,7 @@ describe("the match record (R30-08-00)", () => {
     room.runUntil("playing");
     const record = room.matchRecord!;
     const { seed } = logs.find((l) => l["msg"] === "arena room created")!;
-    expect(record).toEqual({ id: room.state.matchId, seed, map: ARENA_MAP.id, mode: CORE_MODE, region: "singapore", serverVersion: "abc123" });
+    expect(record).toEqual({ id: room.state.matchId, seed, map: ARENA_MAP.id, mode: CORE_MODE, region: "singapore", serverVersion: "abc123", startedAt: expect.any(Date) });
     expect(arenaStateSchema.safeParse(room.state.toJSON()).success).toBe(true);
 
     room.allowReconnection = (() => Promise.reject(new Error("unused"))) as unknown as typeof room.allowReconnection;

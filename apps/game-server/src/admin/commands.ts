@@ -1,20 +1,23 @@
 /**
- * The admin commands (AUTH-11, AUTH-12, S5-T17): ban, unban and kick. Each needs the
+ * The admin commands (AUTH-11, AUTH-12, RES-07): ban, unban, kick and lb:rebuild. Each needs the
  * operator's name and a reason and leaves an entry in admin_audit_log. Run them
  * with `pnpm admin` (scripts/admin.ts).
  */
 import { parseArgs } from "node:util";
-import { activeBan, banUser, findUsers, recordKick, recordKickOutcome, unbanUser, type Database } from "@arena/db";
+import { activeBan, banUser, findUsers, recordKick, recordOutcome, recordRebuild, unbanUser, type Database } from "@arena/db";
 import type { Redis } from "ioredis";
+import { rebuildLeaderboards } from "../results/leaderboards.js";
 import { requestKick, type KickResult } from "./kickChannel.js";
 
 export const USAGE = `Usage:
   pnpm admin ban   <user id or name> --reason <text> --by <your name> [--hours <n>]
   pnpm admin unban <user id or name> --reason <text> --by <your name>
   pnpm admin kick  <user id or name> --reason <text> --by <your name>
+  pnpm admin lb:rebuild --reason <text> --by <your name>
 
 ban keeps a player out (for good, or for --hours) and removes them from their match.
-kick only removes them from their match. The server logs show the user id of every player.`;
+kick only removes them from their match. The server logs show the user id of every player.
+lb:rebuild recreates every leaderboard in Redis from the database. Matches can go on meanwhile.`;
 
 export interface CommandResult {
   readonly ok: boolean;
@@ -32,9 +35,11 @@ export async function runAdminCommand(args: string[], db: Database, redis: Redis
   }
   const [command, target, ...rest] = parsed.positionals;
   const { reason, by: operator, hours } = parsed.values;
-  if (!command || !["ban", "unban", "kick"].includes(command) || !target || rest.length > 0) return failed(USAGE);
+  if (!command || !["ban", "unban", "kick", "lb:rebuild"].includes(command) || (command === "lb:rebuild" ? target !== undefined : !target) || rest.length > 0) return failed(USAGE);
   if (!reason?.trim() || !operator?.trim()) return failed(`--reason and --by are required.\n\n${USAGE}`);
   if (hours !== undefined && (command !== "ban" || !(Number(hours) > 0 && Number(hours) <= 87_600))) return failed(`--hours only goes with ban, and is a number above 0.\n\n${USAGE}`);
+
+  if (!target) return rebuild(db, redis, { reason: reason.trim(), operator: operator.trim() });
 
   const users = await findUsers(db, target);
   if (users.length === 0) return failed(`No user has the id or name "${target}". Nothing was changed.`);
@@ -65,8 +70,20 @@ export async function runAdminCommand(args: string[], db: Database, redis: Redis
 
   const entry = await recordKick(db, action);
   const removal = await kick(redis, userId);
-  await recordKickOutcome(db, entry, removal.log);
+  await recordOutcome(db, entry, removal.log);
   return { ok: removal.ok && removal.found, message: `${who}: ${removal.message}` };
+}
+
+async function rebuild(db: Database, redis: Redis, by: { reason: string; operator: string }): Promise<CommandResult> {
+  const entry = await recordRebuild(db, by);
+  try {
+    const { global, weekly } = await rebuildLeaderboards(db, redis);
+    await recordOutcome(db, entry, { outcome: "rebuilt", global, weekly });
+    return succeeded(`Rebuilt ${global} global and ${weekly} weekly leaderboards.`);
+  } catch (error) {
+    await recordOutcome(db, entry, { outcome: "failed" });
+    return failed(`The leaderboards could not be rebuilt (${(error as Error).message}). Run the command again.`);
+  }
 }
 
 async function kick(redis: Redis, userId: string): Promise<CommandResult & { found: boolean; log: Record<string, unknown> }> {

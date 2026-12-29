@@ -64,6 +64,9 @@ export const PROTOCOL_MISMATCH_CODE = 426;
  */
 export const MATCH_STARTED_CODE = 409;
 
+/** This player is in the room already, for example in another tab (HTTP 423 Locked). */
+export const ALREADY_IN_ROOM_CODE = 423;
+
 /** The game token is missing, expired or not valid (HTTP 401). Get a new one and join again. */
 export const GAME_TOKEN_REJECTED_CODE = 401;
 /** The player is banned (HTTP 403). */

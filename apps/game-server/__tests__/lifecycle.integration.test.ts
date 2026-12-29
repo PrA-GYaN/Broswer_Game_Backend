@@ -7,11 +7,13 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { CloseCode, matchMaker } from "@colyseus/core";
 import { ACTION_FIRE, ARENA_MAP, ELIMINATION_SCORE, LAST_STANDING_SCORE } from "@pragyan0000/arena-game-core";
-import { ARENA_ROOM, INPUT_MESSAGE, MATCH_STARTED_CODE, arenaJoinOptions } from "@pragyan0000/arena-protocol";
+import type { MatchResult } from "@arena/db";
+import { ALREADY_IN_ROOM_CODE, ARENA_ROOM, INPUT_MESSAGE, MATCH_STARTED_CODE, arenaJoinOptions } from "@pragyan0000/arena-protocol";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MAX_PLAYERS } from "../src/rooms/ArenaMatchRoom.js";
 import { input, type TestClient } from "./helpers.js";
-import { answerPings, closed, exists, matchServer, seenBy, untilPhase } from "./match-server.js";
+import { setResultSink } from "../src/results/sink.js";
+import { QUICK, QUICK_BOTS, answerPings, closed, exists, matchServer, seenBy, untilPhase } from "./match-server.js";
 
 const logs: Array<Record<string, unknown>> = [];
 const server = matchServer(2571, logs); // 2568 to 2570 are taken by the other integration files
@@ -168,5 +170,35 @@ describe("empty rooms (R30-21-00, R85-06)", () => {
     await untilPhase(clients[0]!, phase);
     await Promise.all(clients.map((c) => c.leave()));
     await expect.poll(() => exists(roomId), { timeout: 3_000 }).toBe(false);
+  });
+});
+
+describe("results for the recorder (S6)", () => {
+  it("come from a match that every human left, once Colyseus closes the room (R80-04-00)", { timeout: 15_000 }, async () => {
+    const results: MatchResult[] = [];
+    setResultSink((result) => void results.push(result));
+    try {
+      const [a, b] = [await join(QUICK_BOTS, "left-1"), await join(QUICK_BOTS, "left-2")];
+      await untilPhase(a, "playing");
+      const { matchId } = seenBy(a);
+      await a.leave();
+      await b.leave();
+      await expect.poll(() => results.length, { timeout: 5_000 }).toBe(1);
+      expect(results[0]).toMatchObject({ id: matchId, endReason: "abandoned" });
+      expect(results[0]!.players.flatMap((p) => p.userId ?? []).sort()).toEqual(["left-1", "left-2"]);
+      expect(results[0]!.players.filter((p) => p.botName !== null)).toHaveLength(4);
+    } finally {
+      setResultSink(undefined);
+    }
+  });
+
+  it("never have a player twice: a second tab is refused, a reloaded page is let in (R85-01-00)", { timeout: 15_000 }, async () => {
+    const first = await join(QUICK, "same");
+    await expect(join(QUICK, "same")).rejects.toMatchObject({ code: ALREADY_IN_ROOM_CODE });
+    cutConnection(first);
+    await expect.poll(() => roomOf(first).occupancy.humans).toBe(0);
+    const second = await join(QUICK, "same");
+    expect(second.roomId).toBe(first.roomId);
+    expect(Object.keys(seenBy(second).players)).toEqual([second.sessionId]);
   });
 });

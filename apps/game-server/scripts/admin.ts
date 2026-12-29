@@ -1,4 +1,4 @@
-/** `pnpm admin ban|unban|kick`. Needs DATABASE_URL and REDIS_URL, for production from .env.production. */
+/** `pnpm admin ban|unban|kick|lb:rebuild`. Needs DATABASE_URL and REDIS_URL, for production from .env.production. */
 import { adminEnvSchema, loadEnvOrExit } from "@arena/config/env";
 import { createDatabase, createPool } from "@arena/db";
 import { Redis } from "ioredis";
