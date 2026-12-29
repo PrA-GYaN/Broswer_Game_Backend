@@ -15,12 +15,15 @@ export const INPUT_MESSAGE = "input";
 export const Action = {
   FIRE: 1,
   DASH: 2,
+  /** Laser only. */
   SHIELD: 4,
+  /** Guns only. An empty magazine is reloaded without it. */
+  RELOAD: 8,
 } as const;
 export type Action = (typeof Action)[keyof typeof Action];
 
 /** Every action bit set: the largest valid `actions` value. */
-export const ALL_ACTIONS = Action.FIRE | Action.DASH | Action.SHIELD;
+export const ALL_ACTIONS = Action.FIRE | Action.DASH | Action.SHIELD | Action.RELOAD;
 
 export const UINT32_MAX = 0xffff_ffff;
 
@@ -41,7 +44,7 @@ export const inputMsgSchema = z.strictObject({
   /**
    * The serverTick at which the client was drawing the other players, rounded to
    * a whole tick. The server judges a shot against where they were at that tick,
-   * within a limit (lag compensation, S3).
+   * within a limit (lag compensation, S3). Laser only: bullets are not rewound (S7).
    */
   viewTick: uint32(),
 });

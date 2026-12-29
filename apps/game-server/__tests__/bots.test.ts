@@ -123,7 +123,8 @@ describe("bot inputs take the human path (R30-03-00, R80-04-00)", () => {
   const start = () => {
     const g = game(["a"]);
     g.room.runUntil("playing");
-    return { ...g, bot: g.botIds()[0]! };
+    // One of the five has the laser.
+    return { ...g, bot: g.botIds().find((id) => g.room.state.players.get(id)!.weapon === "laser")! };
   };
 
   it("bots move, aim and shoot with inputs that are never refused", () => {
@@ -150,6 +151,9 @@ describe("bot inputs take the human path (R30-03-00, R80-04-00)", () => {
     const burst = (count: number, actions: number) => {
       room.botOverride = (id) => (id === bot ? Array.from({ length: count }, () => ({ ...idle, seq: ++seq, actions })) : []);
     };
+    // It may have spawned on a cooldown reset, which would allow a second shot at once.
+    burst(0, 0);
+    room.runTick();
     burst(1, ACTION_FIRE);
     expect(countsDuring(() => room.runTicks(5)).cooldown).toBe(4); // one shot per 8 ticks
     burst(3, 0);

@@ -28,10 +28,10 @@ describe("InputMsg (S1-T09)", () => {
     expect(inputMsgSchema.parse(valid)).toEqual(valid);
   });
 
-  it("uses the action bits FIRE=1, DASH=2, SHIELD=4", () => {
-    expect(Action).toEqual({ FIRE: 1, DASH: 2, SHIELD: 4 });
-    expect(ALL_ACTIONS).toBe(7);
-    for (let actions = 0; actions <= 7; actions++) expect(accepts({ ...valid, actions })).toBe(true);
+  it("uses the action bits FIRE=1, DASH=2, SHIELD=4, RELOAD=8", () => {
+    expect(Action).toEqual({ FIRE: 1, DASH: 2, SHIELD: 4, RELOAD: 8 });
+    expect(ALL_ACTIONS).toBe(15);
+    for (let actions = 0; actions <= 15; actions++) expect(accepts({ ...valid, actions })).toBe(true);
   });
 
   it("accepts an aim of exactly -π or π (R85-01)", () => {
@@ -60,7 +60,9 @@ describe("InputMsg (S1-T09)", () => {
     ["a move axis above 1", { ...valid, move: { x: 2, y: 0 } }],
     ["a move axis below -1", { ...valid, move: { x: 0, y: -2 } }],
     ["a fractional move axis", { ...valid, move: { x: 0.5, y: 0 } }],
-    ["an unknown action bit", { ...valid, actions: 8 }],
+    ["an unknown action bit", { ...valid, actions: 16 }],
+    ["a weapon (S7)", { ...valid, weapon: "sniper" }],
+    ["ammo (S7)", { ...valid, ammo: 30 }],
     ["negative actions", { ...valid, actions: -1 }],
     ["fractional actions", { ...valid, actions: 1.5 }],
     ["negative seq", { ...valid, seq: -1 }],
@@ -116,7 +118,7 @@ describe("ping and pong (S2-T06)", () => {
 
 describe("arena join options (S1-T10, S1-T13)", () => {
   it("carries this client's PROTOCOL_VERSION and the mode", () => {
-    expect(PROTOCOL_VERSION).toBe(5);
+    expect(PROTOCOL_VERSION).toBe(6);
     expect(arenaJoinOptions()).toEqual({ protocolVersion: PROTOCOL_VERSION, mode: CORE_MODE });
     expect(arenaJoinOptions("duel")).toEqual({ protocolVersion: PROTOCOL_VERSION, mode: "duel" });
     expect(arenaJoinOptionsSchema.safeParse(arenaJoinOptions()).success).toBe(true);
@@ -128,15 +130,18 @@ describe("arena join options (S1-T10, S1-T13)", () => {
     ["an extra field", { ...arenaJoinOptions(), seed: 1 }],
     ["an empty mode", { protocolVersion: PROTOCOL_VERSION, mode: "" }],
     ["a mode with spaces or capitals", { protocolVersion: PROTOCOL_VERSION, mode: "Free For All" }],
+    ["an unknown weapon", { ...arenaJoinOptions(), weapon: "railgun" }],
+    ["a weapon in capitals", { ...arenaJoinOptions(), weapon: "Laser" }],
+    ["no weapon, but null", { ...arenaJoinOptions(), weapon: null }],
     ["a mode longer than 24 characters", { protocolVersion: PROTOCOL_VERSION, mode: "a".repeat(25) }],
   ])("rejects %s", (_case, options) => {
     expect(arenaJoinOptionsSchema.safeParse(options).success).toBe(false);
   });
 
   it("tells an outdated client to refresh", () => {
-    expect(protocolMismatchMessage(0)).toMatch(/protocol 0, server 5.*refresh the page/);
+    expect(protocolMismatchMessage(0)).toMatch(/protocol 0, server 6.*refresh the page/);
     // Anything but a number is not echoed back.
-    expect(protocolMismatchMessage("x".repeat(10_000))).toMatch(/^This game client is out of date \(no protocol version, server 5\)/);
+    expect(protocolMismatchMessage("x".repeat(10_000))).toMatch(/^This game client is out of date \(no protocol version, server 6\)/);
     expect(protocolMismatchMessage(undefined)).toMatch(/no protocol version/);
   });
 });
@@ -155,6 +160,7 @@ describe("arena state (S1-T08)", () => {
   };
 
   const identity = { name: "Nova", bot: false };
+  const gun = { weapon: "smg", ammo: 12, reloadUntil: 90, recoil: 0.03 };
 
   const beforeMatch = {
     phase: "waiting",
@@ -183,19 +189,19 @@ describe("arena state (S1-T08)", () => {
     player.y = 123.456;
     player.aim = -Math.PI;
     player.lastProcessedSeq = 7;
-    Object.assign(player, combat, identity);
+    Object.assign(player, combat, identity, gun);
     state.players.set("session-a", player);
     const json = arenaStateSchema.parse(state.toJSON());
-    expect(json.players["session-a"]).toEqual({ x: 0.1 + 0.2, y: 123.456, vx: 0, vy: 0, aim: -Math.PI, lastProcessedSeq: 7, ...combat, ...identity });
+    expect(json.players["session-a"]).toEqual({ x: 0.1 + 0.2, y: 123.456, vx: 0, vy: 0, aim: -Math.PI, lastProcessedSeq: 7, ...combat, ...identity, ...gun });
   });
 
   it("rejects unknown fields and invalid values in a snapshot", () => {
     const base = { serverTick: 1, mode: CORE_MODE, players: {}, ...beforeMatch };
-    const player = { x: 1, y: 1, vx: 0, vy: 0, aim: 0, lastProcessedSeq: 0, ...combat, ...identity };
+    const player = { x: 1, y: 1, vx: 0, vy: 0, aim: 0, lastProcessedSeq: 0, ...combat, ...identity, ...gun };
     expect(arenaStateSchema.safeParse({ ...base, extra: true }).success).toBe(false);
     expect(arenaStateSchema.safeParse({ ...base, serverTick: -1 }).success).toBe(false);
     expect(arenaStateSchema.safeParse({ ...base, players: { a: { ...player, score: 100 } } }).success).toBe(false);
-    for (const bad of [{ hp: -1 }, { hp: 12.5 }, { hp: undefined }, { alive: 1 }, { shieldUntil: -1 }, { dashTicksLeft: 256 }, { dashX: Number.NaN }]) {
+    for (const bad of [{ hp: -1 }, { hp: 12.5 }, { hp: undefined }, { alive: 1 }, { shieldUntil: -1 }, { dashTicksLeft: 256 }, { dashX: Number.NaN }, { weapon: "railgun" }, { ammo: -1 }, { ammo: 256 }, { reloadUntil: 0.5 }, { recoil: -1 }]) {
       expect(arenaStateSchema.safeParse({ ...base, players: { a: { ...player, ...bad } } }).success).toBe(false);
     }
     expect(arenaStateSchema.safeParse({ ...base, players: { a: { ...player, x: Number.NaN } } }).success).toBe(false);

@@ -9,6 +9,7 @@ export interface ResultPlayer {
   readonly userId: string | null;
   /** Null for a human. */
   readonly botName: string | null;
+  readonly weapon: string;
   readonly placement: number;
   readonly score: number;
   readonly eliminations: number;

@@ -14,6 +14,7 @@ export default defineConfig({
         "src/move.ts": { 100: true },
         "src/collision.ts": { 100: true },
         "src/combat.ts": { 100: true },
+        "src/bullets.ts": { 100: true },
         "src/zone.ts": { 100: true },
         "src/pickups.ts": { 100: true },
         "src/match.ts": { 100: true },

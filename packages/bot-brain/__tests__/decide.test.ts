@@ -2,28 +2,35 @@
 import {
   ACTION_DASH,
   ACTION_FIRE,
+  ACTION_RELOAD,
   ACTION_SHIELD,
   ARENA_MAP,
   FIRE_INTERVAL_TICKS,
+  GUNS,
   LASER_DAMAGE,
   LASER_RANGE,
   MATCH_TICKS,
+  WEAPON_IDS,
+  advanceBullets,
   castLaser,
   checkMatchEnd,
   createPlayer,
   createState,
   damagePlayer,
+  fireGun,
   hitboxOf,
   isOutsideZone,
   startMatch,
+  step,
   stepWithActions,
   updateMatch,
   type GameState,
+  type GunId,
   type PlayerState,
 } from "@pragyan0000/arena-game-core";
 import { inputMsgSchema, type InputMsg } from "@pragyan0000/arena-protocol";
 import { describe, expect, it } from "vitest";
-import { BOT_DIFFICULTIES, createBotMemory, decide, type BotDifficulty, type BotMemory } from "../src/index.js";
+import { BOT_DIFFICULTIES, TACTICS, createBotMemory, decide, type BotDifficulty, type BotMemory } from "../src/index.js";
 
 const CENTRE = { x: ARENA_MAP.width / 2, y: ARENA_MAP.height / 2 };
 const { easy, normal, hard } = BOT_DIFFICULTIES;
@@ -33,7 +40,7 @@ const EXACT: BotDifficulty = { reactionTicks: [6, 6], aimError: 0, fireDelayTick
 type Place = Partial<PlayerState> & { x: number; y: number };
 /** A match with players at the given places and no pickups. */
 function match(places: Record<string, Place>, tick = 0): GameState {
-  const players = Object.entries(places).map(([id, place]) => ({ ...createPlayer(id, place.x, place.y), ...place }));
+  const players = Object.entries(places).map(([id, place]) => ({ ...createPlayer(id, place.x, place.y, place.weapon), ...place }));
   const state = startMatch({ ...createState(7), players });
   return updateMatch({ ...state, tick, match: { ...state.match!, pickups: [] } });
 }
@@ -134,6 +141,96 @@ describe("decide", () => {
     expect(reaction(shot({ dashReadyAt: 999 }), always)).toMatchObject([{ actions: ACTION_SHIELD }]);
     expect(reaction(shot({}, 0), always)).toEqual([]); // aimed elsewhere
     expect(reaction(shot({}), EXACT)).toEqual([]); // a chance of 0
+  });
+});
+
+const GUN_IDS = WEAPON_IDS.filter((id) => id !== "laser");
+
+describe("decide with a gun (BOT-09, R80-10-00)", () => {
+  it.each(WEAPON_IDS)("%s: fires within its own range only, and keeps its own distance", (weapon) => {
+    const { fire, approach, retreat } = TACTICS[weapon];
+    const at = (away: number) => settled(match({ bot: { ...CENTRE, x: 300, weapon }, foe: { x: 300 + away, y: CENTRE.y } }));
+    expect(at(fire).actions & ACTION_FIRE).toBe(ACTION_FIRE);
+    expect(at(fire + 60).actions & ACTION_FIRE).toBe(0);
+    expect(at(approach + 10).move).toEqual({ x: 1, y: 0 });
+    if (retreat > 0) expect(at(retreat - 10).move.x).toBe(-1);
+    if (weapon !== "laser") expect(fire).toBeLessThan(GUNS[weapon].range);
+  });
+
+  it.each(GUN_IDS)("%s: hits a target that runs across, by aiming ahead of it; a laser is aimed at where it was", (weapon) => {
+    /** The foe runs down past the bot, which has watched for a while and then fires once. */
+    const run = (bot: "laser" | GunId, away: number) => {
+      let state = match({ bot: { x: 400, y: 400, weapon: bot, fireReadyAt: 20 }, foe: { x: 400 + away, y: 200 } });
+      let memory = createBotMemory("bot", 1, EXACT);
+      let foeAt = 0;
+      const down = { move: { x: 0, y: 1 }, aim: 0, actions: 0 };
+      for (let tick = 1; tick <= 60; tick++) {
+        const before = state.players;
+        const [input, next] = decide(state, memory);
+        memory = next;
+        const { state: moved, actions } = stepWithActions(state, new Map([["foe", down], ["bot", { ...input!, move: { x: 0, y: 0 } }]]));
+        const flown = advanceBullets(moved, before);
+        state = flown.state;
+        const hit = flown.ended.find((e) => e.targetId === "foe");
+        if (hit) return { hit, foeAt, aim: input!.aim };
+        if (actions.get("bot")!.accepted & ACTION_FIRE) {
+          const foe = before.find((p) => p.id === "foe")!;
+          foeAt = Math.atan2(foe.y - 400, foe.x - 400);
+          if (bot === "laser") return { hit: undefined, foeAt, aim: input!.aim };
+          state = fireGun(state, "bot", input!.aim).state;
+          expect(input!.aim).toBeGreaterThan(foeAt);
+        }
+      }
+      return { hit: undefined, foeAt, aim: 0 };
+    };
+    expect(run(weapon, Math.min(400, 0.7 * GUNS[weapon].range)).hit).toMatchObject({ reason: "hit" });
+    const laser = run("laser", 250);
+    expect(laser.aim).toBeLessThan(laser.foeAt);
+  });
+
+  it("asks for a reload when half the magazine is gone and nobody is near, and for nothing while it lasts", () => {
+    const scene = (bot: Partial<PlayerState>, away = 700) => settled(match({ bot: { x: 100, y: CENTRE.y, weapon: "smg", ...bot }, foe: { x: 100 + away, y: CENTRE.y } }));
+    expect(scene({ ammo: 14 }).actions).toBe(ACTION_RELOAD);
+    expect(scene({ ammo: 15 }).actions).toBe(0);
+    expect(scene({ ammo: 14, reloadUntil: 40 }).actions).toBe(0);
+    expect(scene({ ammo: 14 }, 200).actions).toBe(ACTION_FIRE);
+    expect(scene({ ammo: 0, reloadUntil: 40 }, 200).actions).toBe(0);
+    expect(scene({ weapon: "laser", ammo: 0 }).actions).toBe(0);
+  });
+
+  it("never raises a shield it doesn't have, and notices shots at the shooter's own pace", () => {
+    const reaction = (bot: Partial<PlayerState>, weapon: GunId) => {
+      const state = match({ bot: { ...CENTRE, fireReadyAt: 999, ...bot }, foe: { x: CENTRE.x + 200, y: CENTRE.y, aim: Math.PI, weapon, fireReadyAt: 98 + GUNS[weapon].fireIntervalTicks } }, 100);
+      let memory = createBotMemory("bot", 1, { ...EXACT, dodgeChance: 1 });
+      return Array.from({ length: 12 }, () => {
+        const [input, next] = decide(state, memory);
+        memory = next;
+        return input!.actions;
+      }).filter((actions) => actions !== 0);
+    };
+    expect(reaction({}, "sniper")).toEqual([ACTION_DASH]);
+    expect(reaction({ dashReadyAt: 999 }, "sniper")).toEqual([ACTION_SHIELD]);
+    expect(reaction({ dashReadyAt: 999, weapon: "pistol" }, "sniper")).toEqual([]);
+  });
+
+  it("dashes out of the way of a bullet from somebody who isn't its target, once", () => {
+    const start = match({ bot: { x: 900, y: CENTRE.y, fireReadyAt: 999 }, near: { x: 900, y: CENTRE.y + 150 }, far: { x: 200, y: CENTRE.y, weapon: "sniper" } });
+    const inputsAfter = (aim: number) => {
+      let state = fireGun(start, "far", aim).state;
+      let memory = createBotMemory("bot", 1, { ...EXACT, reactionTicks: [3, 3], dodgeChance: 1 });
+      const inputs: InputMsg[] = [];
+      while (state.guns.bullets.length > 0) {
+        const [input, next] = decide(state, memory);
+        memory = next;
+        inputs.push(input!);
+        state = advanceBullets(step(state), state.players).state;
+      }
+      return inputs.filter((i) => i.actions & ACTION_DASH);
+    };
+    const dodges = inputsAfter(0);
+    expect(dodges).toHaveLength(1);
+    expect(dodges[0]!.move).toMatchObject({ x: 0 });
+    expect(inputsAfter(0.3)).toEqual([]);
   });
 });
 

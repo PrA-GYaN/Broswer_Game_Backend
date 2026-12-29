@@ -1,0 +1,1 @@
+ALTER TABLE "match_players" ADD COLUMN "weapon" text DEFAULT 'laser' NOT NULL;

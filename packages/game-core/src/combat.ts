@@ -1,25 +1,32 @@
 /**
  * Combat rules (Sprint 3, ADR-003): which actions are accepted, what a laser
- * hits and what damage does. Pure functions; time is counted in ticks.
+ * hits and what damage does. Pure functions; time is counted in ticks. Bullets
+ * are in bullets.ts.
  *
  * Only the server casts lasers and applies damage. The browser client can use
- * applyActions (through step) to predict its own dash, shield and fire rate.
+ * applyActions (through step) to predict its own dash, shield, fire rate, ammo,
+ * reload and recoil.
  */
 import {
   ACTION_DASH,
   ACTION_FIRE,
+  ACTION_RELOAD,
   ACTION_SHIELD,
   DASH_COOLDOWN_TICKS,
   FIRE_INTERVAL_TICKS,
+  GUNS,
   LASER_RANGE,
   PLAYER_RADIUS,
   SHIELD_COOLDOWN_TICKS,
   SHIELD_TICKS,
+  type GunProfile,
+  type WeaponId,
 } from "./constants.js";
 import { startDash } from "./move.js";
 import type { ActionResult, Hitbox, PlayerInput, PlayerState } from "./types.js";
 
-const ALL_ACTIONS = ACTION_FIRE | ACTION_DASH | ACTION_SHIELD;
+const LASER_ACTIONS = ACTION_FIRE | ACTION_DASH | ACTION_SHIELD;
+const GUN_ACTIONS = LASER_ACTIONS | ACTION_RELOAD;
 
 /**
  * Judges the actions of one input at `tick` and starts the accepted ones. Each
@@ -28,26 +35,64 @@ const ALL_ACTIONS = ACTION_FIRE | ACTION_DASH | ACTION_SHIELD;
  *
  * Cooldowns are stored as the tick at which the action is ready again. A second
  * input in the same tick therefore sees the cooldown the first one started.
+ *
+ * A gun fires only with a round in the magazine and never during a reload. The
+ * last round starts a reload by itself, and RELOAD starts one sooner. There is no
+ * shield with a gun, and nothing to reload in a laser: its RELOAD is ignored.
  */
 export function applyActions(player: PlayerState, input: PlayerInput, tick: number): [player: PlayerState, result: ActionResult] {
-  const asked = input.actions & ALL_ACTIONS;
+  const gun = gunOf(player);
+  const asked = input.actions & (gun ? GUN_ACTIONS : LASER_ACTIONS);
   if (!player.alive) return [player, { accepted: 0, onCooldown: 0, whileDead: asked }];
 
-  let next = player;
+  let next = finishReload(player, tick);
   let accepted = 0;
-  if (asked & ACTION_FIRE && tick >= player.fireReadyAt) {
+  if (asked & ACTION_FIRE && tick >= player.fireReadyAt && (!gun || (next.ammo > 0 && next.reloadUntil === 0))) {
     accepted |= ACTION_FIRE;
-    next = { ...next, fireReadyAt: tick + FIRE_INTERVAL_TICKS };
+    if (gun) next = { ...next, recoil: recoilAt(gun, player, tick), ammo: next.ammo - 1 };
+    if (gun && next.ammo === 0) next = startReload(next, gun, tick);
+    next = { ...next, fireReadyAt: tick + fireIntervalOf(player.weapon) };
   }
   if (asked & ACTION_DASH && tick >= player.dashReadyAt) {
     accepted |= ACTION_DASH;
     next = { ...startDash(next, input), dashReadyAt: tick + DASH_COOLDOWN_TICKS };
   }
-  if (asked & ACTION_SHIELD && tick >= player.shieldReadyAt) {
+  if (asked & ACTION_SHIELD && !gun && tick >= player.shieldReadyAt) {
     accepted |= ACTION_SHIELD;
     next = { ...next, shieldUntil: tick + SHIELD_TICKS, shieldReadyAt: tick + SHIELD_COOLDOWN_TICKS };
   }
+  if (gun && asked & ACTION_RELOAD && next.ammo < gun.magazine && next.reloadUntil === 0) {
+    accepted |= ACTION_RELOAD;
+    next = startReload(next, gun, tick);
+  }
   return [next, { accepted, onCooldown: asked & ~accepted, whileDead: 0 }];
+}
+
+/** The profile of a player's gun. Undefined for the laser. */
+export function gunOf({ weapon }: Pick<PlayerState, "weapon">): GunProfile | undefined {
+  return weapon === "laser" ? undefined : GUNS[weapon];
+}
+
+/** Ticks from one accepted shot to the next. */
+export function fireIntervalOf(weapon: WeaponId): number {
+  return weapon === "laser" ? FIRE_INTERVAL_TICKS : GUNS[weapon].fireIntervalTicks;
+}
+
+function startReload(player: PlayerState, gun: GunProfile, tick: number): PlayerState {
+  return { ...player, reloadUntil: tick + gun.reloadTicks };
+}
+
+/** Fills the magazine once the reload is over. Otherwise the player is returned as is. */
+export function finishReload(player: PlayerState, tick: number): PlayerState {
+  const gun = gunOf(player);
+  return gun && player.reloadUntil > 0 && tick >= player.reloadUntil ? { ...player, ammo: gun.magazine, reloadUntil: 0 } : player;
+}
+
+/** What recoil adds to the spread of a shot at `tick`, in radians. It wears off from the last shot on. */
+export function recoilAt(gun: GunProfile, player: Pick<PlayerState, "recoil" | "fireReadyAt">, tick: number): number {
+  if (player.fireReadyAt === 0) return 0; // no shot yet
+  const lastShotAt = player.fireReadyAt - gun.fireIntervalTicks;
+  return Math.min(gun.maxRecoil, Math.max(0, player.recoil + gun.recoil - gun.recoilRecovery * (tick - lastShotAt)));
 }
 
 /** Whether the player's shield is up at `tick`. */
@@ -57,7 +102,7 @@ export function isShielded(player: Pick<PlayerState, "shieldUntil">, tick: numbe
 
 /**
  * Applies damage to one player at `tick`. A shield blocks all of it. HP stops
- * at 0, which kills the player and ends their dash. A dead or shielded player
+ * at 0, which kills the player and ends their dash and reload. A dead or shielded player
  * is returned as is (the same object).
  */
 export function hurtPlayer(player: PlayerState, damage: number, tick: number): PlayerState {
@@ -69,7 +114,7 @@ export function loseHp(player: PlayerState, damage: number): PlayerState {
   if (!player.alive) return player;
   const hp = Math.max(0, player.hp - damage);
   if (hp > 0) return { ...player, hp };
-  return { ...player, hp, alive: false, vx: 0, vy: 0, dashTicksLeft: 0 };
+  return { ...player, hp, alive: false, vx: 0, vy: 0, dashTicksLeft: 0, reloadUntil: 0 };
 }
 
 export function hitboxOf(player: PlayerState): Hitbox {

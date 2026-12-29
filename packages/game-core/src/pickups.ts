@@ -1,4 +1,5 @@
 /** Pickups (Sprint 4, ADR-011): where they appear, who gets them and what they do. */
+import { gunOf } from "./combat.js";
 import { ARENA_MAP, HEALTH_PICKUP_HP, MAX_HP, PICKUP_RADIUS, PLAYER_RADIUS } from "./constants.js";
 import { nextRandom, type RngState } from "./rng.js";
 import type { Pickup, PickupKind, PlayerState, Zone } from "./types.js";
@@ -42,7 +43,7 @@ export function collectorOf(pickup: Pickup, players: readonly PlayerState[]): Pl
   return nearest;
 }
 
-/** What a pickup does to its collector at `tick`. It is used up even if they had no need for it. */
+/** What a pickup does to its collector at `tick`. It is used up even if they had no need for it. A cooldown reset fills a gun's magazine too. */
 export function applyPickup(player: PlayerState, kind: PickupKind, tick: number): PlayerState {
   if (kind === "health") return { ...player, hp: Math.min(MAX_HP, player.hp + HEALTH_PICKUP_HP) };
   return {
@@ -50,5 +51,7 @@ export function applyPickup(player: PlayerState, kind: PickupKind, tick: number)
     fireReadyAt: Math.min(player.fireReadyAt, tick),
     dashReadyAt: Math.min(player.dashReadyAt, tick),
     shieldReadyAt: Math.min(player.shieldReadyAt, tick),
+    ammo: gunOf(player)?.magazine ?? 0,
+    reloadUntil: 0,
   };
 }

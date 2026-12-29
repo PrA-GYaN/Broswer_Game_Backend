@@ -52,6 +52,7 @@ export interface MatchSeat {
   readonly botName: string | null;
   /** The account that played. Null for a bot, a guest, and a human who no longer has a user. */
   readonly account: { readonly username: string | null; readonly name: string } | null;
+  readonly weapon: string;
   readonly placement: number;
   readonly score: number;
   readonly eliminations: number;

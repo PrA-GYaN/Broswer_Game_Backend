@@ -19,7 +19,7 @@ describe("query parameters", () => {
 });
 
 describe("a stored match", () => {
-  const participant = { id: "0", name: GUEST_NAME, bot: false, username: null, placement: 1, score: 1, eliminations: 0, deaths: 0, damageDealt: 0, ratingBefore: null, ratingAfter: null };
+  const participant = { id: "0", name: GUEST_NAME, bot: false, username: null, weapon: "laser", placement: 1, score: 1, eliminations: 0, deaths: 0, damageDealt: 0, ratingBefore: null, ratingAfter: null };
   const detail = (more: object) => ({
     matchId: "01980a3c-5e1f-7a2b-8c3d-4e5f60718293",
     mode: "ffa",

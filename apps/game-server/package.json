@@ -16,7 +16,8 @@
     "test:e2e": "vitest run --dir e2e",
     "test:db": "vitest run --dir __tests__ db.test",
     "admin": "tsx --env-file-if-exists=../../.env.production scripts/admin.ts",
-    "keys:new": "tsx scripts/new-keys.ts"
+    "keys:new": "tsx scripts/new-keys.ts",
+    "measure:guns": "tsx scripts/measure-guns.ts"
   },
   "dependencies": {
     "@arena/bot-brain": "workspace:*",

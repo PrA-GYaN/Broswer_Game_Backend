@@ -1,11 +1,14 @@
 import {
   ACTION_DASH,
   ACTION_FIRE,
+  ACTION_RELOAD,
   ACTION_SHIELD,
   FIRE_INTERVAL_TICKS,
   LASER_RANGE,
   PLAYER_RADIUS,
   TICK_RATE,
+  fireIntervalOf,
+  gunOf,
   isOutsideZone,
   nextRandom,
   nextZoneShrink,
@@ -16,6 +19,7 @@ import {
 } from "@pragyan0000/arena-game-core";
 import type { InputMsg } from "@pragyan0000/arena-protocol";
 import { withNextShot, type BotMemory } from "./memory.js";
+import { TACTICS, flightTicks } from "./weapons.js";
 
 type Point = { readonly x: number; readonly y: number };
 type Axis = -1 | 0 | 1;
@@ -24,9 +28,8 @@ type Axis = -1 | 0 | 1;
 const SHRINK_WARNING_TICKS = 5 * TICK_RATE;
 /** It stays this far inside the edge of the zone. */
 const ZONE_MARGIN = 2 * PLAYER_RADIUS;
-/** It closes in on a target down to this distance and backs off below the second one. */
-const APPROACH_DISTANCE = 0.75 * LASER_RANGE;
-const RETREAT_DISTANCE = 0.4 * LASER_RANGE;
+/** It reloads early once the magazine is down to this part, if nobody is near enough to shoot at. */
+const RELOAD_BELOW = 0.5;
 /** A shot aimed closer than this to the bot (in radians) is one to dodge. */
 const THREAT_ANGLE = 0.3;
 /** It circles the same way round for 1 to 2 s. */
@@ -48,13 +51,22 @@ export function decide(state: GameState, before: BotMemory): [input: InputMsg | 
 
   let aim = self.aim;
   if (target) {
-    aim = wrapAngle(angleTo(self, target) + memory.aimOffset);
-    const inRange = distance(self, target) <= LASER_RANGE + PLAYER_RADIUS;
-    if (inRange && tick >= self.fireReadyAt + memory.fireDelay) {
+    const at = aimPoint(memory, self, target);
+    const away = distance(self, at);
+    // A hand is off by a distance on the screen, not by an angle, so far targets are not harder in proportion.
+    const error = memory.aimOffset * Math.min(1, LASER_RANGE / away);
+    aim = wrapAngle(angleTo(self, at) + error);
+    const inRange = away <= TACTICS[self.weapon].fire + PLAYER_RADIUS;
+    // Its hesitation is meant for a laser. Whoever holds the trigger of a faster gun hesitates less.
+    const delay = Math.floor(memory.fireDelay * Math.min(1, fireIntervalOf(self.weapon) / FIRE_INTERVAL_TICKS));
+    if (inRange && tick >= self.fireReadyAt + delay && tick >= self.reloadUntil) {
       actions |= ACTION_FIRE;
       memory = withNextShot(memory);
     }
   }
+  const magazine = gunOf(self)?.magazine ?? 0;
+  const quiet = !target || distance(self, target) > TACTICS[self.weapon].fire + PLAYER_RADIUS;
+  if (quiet && !(actions & ACTION_FIRE) && self.reloadUntil === 0 && self.ammo < RELOAD_BELOW * magazine) actions |= ACTION_RELOAD;
 
   const [alert, dodge] = dodgeShot(memory, self, target, tick);
   memory = alert;
@@ -82,6 +94,20 @@ function nearestEnemy(known: GameState, self: PlayerState): PlayerState | undefi
   return nearest;
 }
 
+/**
+ * Where to aim. A laser goes to where the bot last saw the target. A bullet takes its
+ * time, so a gun is aimed ahead: to where the target will be when the bullet arrives, if
+ * they keep going the way they went when the bot last saw them, a reaction time ago.
+ */
+function aimPoint(memory: BotMemory, self: PlayerState, target: PlayerState): Point {
+  if (self.weapon === "laser") return target;
+  const ahead = (ticks: number) => ({ x: target.x + target.vx * ticks, y: target.y + target.vy * ticks });
+  // The flight depends on the distance to a place that depends on the flight: two rounds are close enough.
+  let point: Point = ahead(memory.reactionTicks);
+  for (let i = 0; i < 2; i++) point = ahead(memory.reactionTicks + flightTicks(self.weapon, distance(self, point)));
+  return point;
+}
+
 /** Where to go, most urgent first: into the zone, to a health pickup, around the target, to the centre. */
 function steer(state: GameState, memory: BotMemory, self: PlayerState, target: PlayerState | undefined, tick: number): [BotMemory, { x: Axis; y: Axis }] {
   const { match } = state;
@@ -94,7 +120,8 @@ function steer(state: GameState, memory: BotMemory, self: PlayerState, target: P
   if (!target) return [memory, match ? toward(self, match.zone) : { x: 0, y: 0 }];
 
   const away = distance(self, target);
-  if (away > APPROACH_DISTANCE) return [memory, toward(self, target)];
+  const { approach, retreat } = TACTICS[self.weapon];
+  if (away > approach) return [memory, toward(self, target)];
   let next = memory;
   if (tick >= memory.strafeUntil) {
     const [side, afterSide] = nextRandom(memory.rng);
@@ -102,7 +129,7 @@ function steer(state: GameState, memory: BotMemory, self: PlayerState, target: P
     next = { ...memory, rng, strafe: side < 0.5 ? 1 : -1, strafeUntil: tick + STRAFE_TICKS + Math.floor(length * STRAFE_TICKS) };
   }
   const quarter = (next.strafe * Math.PI) / 2;
-  const heading = angleTo(self, target) + (away < RETREAT_DISTANCE ? 1.5 * quarter : quarter);
+  const heading = angleTo(self, target) + (away < retreat ? 1.5 * quarter : quarter);
   const move = inDirection(heading);
   // Circling must not lead out of the zone.
   const ahead = { x: self.x + move.x * ZONE_MARGIN, y: self.y + move.y * ZONE_MARGIN };
@@ -128,19 +155,43 @@ function nearestHealth(match: MatchState, zone: Zone, self: PlayerState): Point 
 
 /**
  * Notices a shot at itself a reaction time after it was fired, and sometimes does
- * something about the next one: dashes sideways, or raises the shield if it can't.
+ * something about it: dashes sideways, or raises the shield if it can't and has one. A
+ * laser shot, or a bullet from close by, has arrived by then, so this is for the next
+ * one. A bullet from further away can still be dodged.
  */
-function dodgeShot(memory: BotMemory, self: PlayerState, target: PlayerState | undefined, tick: number): [BotMemory, { action: number; move?: { x: Axis; y: Axis } } | undefined] {
-  if (!target || target.fireReadyAt <= memory.noticedShot) return [memory, undefined];
-  const justFired = target.fireReadyAt > memory.seen[0]!.tick && target.fireReadyAt - FIRE_INTERVAL_TICKS > 0;
-  const atMe = Math.abs(wrapAngle(target.aim - angleTo(target, self))) < THREAT_ANGLE && distance(self, target) <= LASER_RANGE + PLAYER_RADIUS;
-  if (!justFired || !atMe) return [memory, undefined];
+function dodgeShot(before: BotMemory, self: PlayerState, target: PlayerState | undefined, tick: number): [BotMemory, { action: number; move?: { x: Axis; y: Axis } } | undefined] {
+  const [memory, from] = noticeShot(before, self, target);
+  if (from === undefined) return [memory, undefined];
   const [roll, rng] = nextRandom(memory.rng);
-  const next = { ...memory, rng, noticedShot: target.fireReadyAt };
+  const next = { ...memory, rng };
   if (roll >= memory.difficulty.dodgeChance) return [next, undefined];
-  if (tick >= self.dashReadyAt) return [next, { action: ACTION_DASH, move: inDirection(angleTo(self, target) + (memory.strafe * Math.PI) / 2) }];
-  if (tick >= self.shieldReadyAt) return [next, { action: ACTION_SHIELD }];
+  if (tick >= self.dashReadyAt) return [next, { action: ACTION_DASH, move: inDirection(from + (memory.strafe * Math.PI) / 2) }];
+  if (self.weapon === "laser" && tick >= self.shieldReadyAt) return [next, { action: ACTION_SHIELD }];
   return [next, undefined];
+}
+
+/** The direction a shot at the bot comes from, if there is one it has not noticed before. */
+function noticeShot(memory: BotMemory, self: PlayerState, target: PlayerState | undefined): [BotMemory, from: number | undefined] {
+  const known = memory.seen[0]!;
+  // Its target pulls the trigger.
+  if (target && target.fireReadyAt > memory.noticedShot) {
+    const justFired = target.fireReadyAt > known.tick && target.fireReadyAt - fireIntervalOf(target.weapon) > 0;
+    const range = gunOf(target)?.range ?? LASER_RANGE;
+    const atMe = Math.abs(wrapAngle(target.aim - angleTo(target, self))) < THREAT_ANGLE && distance(self, target) <= range + PLAYER_RADIUS;
+    if (justFired && atMe) return [{ ...memory, noticedShot: target.fireReadyAt }, angleTo(self, target)];
+  }
+  // A bullet of anybody else is on its way.
+  const seenBefore = memory.noticedBullet;
+  const fresh = known.guns.bullets.filter((b) => b.id > seenBefore);
+  if (fresh.length === 0) return [memory, undefined];
+  const incoming = fresh.find((b) => {
+    if (b.shooterId === self.id || b.shooterId === target?.id) return false;
+    const [dx, dy] = [self.x - b.originX, self.y - b.originY];
+    const along = dx * b.dirX + dy * b.dirY;
+    const aside = Math.abs(dx * b.dirY - dy * b.dirX);
+    return aside < 2 * PLAYER_RADIUS && along > b.travelled && along <= (gunOf(b)?.range ?? 0) + PLAYER_RADIUS;
+  });
+  return [{ ...memory, noticedBullet: fresh.at(-1)!.id }, incoming && Math.atan2(-incoming.dirY, -incoming.dirX)];
 }
 
 function distance(a: Point, b: Point): number {

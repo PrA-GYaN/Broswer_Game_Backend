@@ -1,4 +1,4 @@
-/** How good a bot is (BOT-04, S5-T03). Every number a bot's skill depends on is here. */
+/** How good a bot is (BOT-04, S5-T03). Every number a bot's skill depends on is here. How it uses its weapon is in weapons.ts. */
 
 export interface BotDifficulty {
   /**
@@ -6,9 +6,9 @@ export interface BotDifficulty {
    * Each bot draws its own from this range. SRS §8.2 asks for 200 to 400 ms, 6 to 12 ticks.
    */
   readonly reactionTicks: readonly [min: number, max: number];
-  /** Largest aiming error, in radians. Each shot draws its own error up to this. */
+  /** Largest aiming error, in radians, up to the range of the laser. Beyond it the error stays the same in units. Each shot draws its own. */
   readonly aimError: number;
-  /** Ticks a bot waits after its weapon is ready, at most. Each shot draws its own. */
+  /** Ticks a bot waits after its weapon is ready, at most. Each shot draws its own. Less for guns that fire faster than the laser. */
   readonly fireDelayTicks: number;
   /** Chance to dodge a shot it has noticed, by dashing or raising the shield. */
   readonly dodgeChance: number;

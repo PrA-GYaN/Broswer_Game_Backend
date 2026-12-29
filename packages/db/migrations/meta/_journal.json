@@ -15,6 +15,13 @@
       "when": 1798525736494,
       "tag": "0001_results",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798530763574,
+      "tag": "0002_weapon",
+      "breakpoints": true
     }
   ]
 }

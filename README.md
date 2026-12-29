@@ -4,7 +4,7 @@ The server side of Project Arena, a real-time multiplayer browser arena game: th
 
 The website and browser game client live in the frontend repository, [Broswer_Game_Frontend](https://github.com/PrA-GYaN/Broswer_Game_Frontend).
 
-**Status:** Sprint 6 (M4, server side): finished matches are recorded, humans have ratings, accounts have leaderboards, profiles and a match history, and guests keep their results when they sign in. A lone player gets a full match with bots, joining needs a game token from a guest or Google/GitHub session, and private rooms open with a code. Underneath: 3-minute matches with a shrinking safe zone, pickups and scores, combat with lag compensation, input credits, message limits and reconnection.
+**Status:** Sprint 7 (guns in Classic, server side): players pick a laser, pistol, SMG, shotgun or sniper rifle when they join. Finished matches are recorded, humans have ratings, accounts have leaderboards, profiles and a match history, and guests keep their results when they sign in. A lone player gets a full match with bots, joining needs a game token from a guest or Google/GitHub session, and private rooms open with a code. Underneath: 3-minute matches with a shrinking safe zone, pickups and scores, combat with lag compensation, input credits, message limits and reconnection.
 
 > **Hosting note:** the game server was originally planned for Fly.io. It is hosted on Render's free plan until real users arrive, and then moves to Fly.io. Until then, production runs a single instance and deploys can cut a running match short (see Deployment).
 
@@ -39,6 +39,8 @@ If a required variable is missing, the server exits and names it:
 | `pnpm lint` / `pnpm type-check` | ESLint and `tsc` across every package |
 | `pnpm test` | Unit tests (includes the determinism test; `game-core` also checks 100 % coverage of movement, collisions, combat and the match rules) |
 | `pnpm test:integration` | Colyseus room tests (`@colyseus/testing`): tick and patch rates, server authority, version check, matchmaking, room lifecycle, logs, Sentry |
+| `pnpm balance --matches 1000` | Wins per weapon in matches between bots. Fails if one wins more than 1.5 times its fair share |
+| `pnpm --filter @arena/game-server measure:guns` | Bytes per player and server CPU with 8 SMGs firing |
 | `pnpm test:determinism` | Determinism test only |
 | `pnpm test:db` | Migrations and the whole server with a real Postgres and Redis (Testcontainers, needs Docker; or set `TEST_DATABASE_URL` and `TEST_REDIS_URL` to throwaway servers) |
 | `pnpm db:migrate` | Apply the pending migrations to `DATABASE_URL` |
@@ -58,9 +60,10 @@ If a required variable is missing, the server exits and names it:
 - **Joining:** set `client.auth.token` to a game token (see Players and access), then `client.joinOrCreate("arena", arenaJoinOptions(CORE_MODE))` with `@pragyan0000/arena-protocol`. Rooms are grouped by `mode` (`filterBy(["mode"])`), with at most 8 players each. The single Core mode is `ffa`.
 - **Version check:** the join options carry `protocolVersion`. A client built against another `PROTOCOL_VERSION` is refused with code `426` and a message asking the player to refresh; no room is created or joined.
 - **Authority:** the room runs `game-core`'s `step` once per 33.3 ms tick (30 Hz) and sends the `ArenaState` schema at 20 Hz; `serverTick` changes every tick, so every patch carries it. Clients only send `input` messages (`InputMsg`, a strict Zod schema). An invalid message disconnects the client, and no message can set a position. Inputs that arrive faster than the tick rate wait in a queue of 10 and are applied one per tick, in `seq` order.
-- **Combat:** `game-core` judges FIRE, DASH and SHIELD (alive, fire rate, cooldowns) and the server applies all damage. A shot is tested against where the targets were at the shooter's `viewTick`, at most `min(300 ms, smoothed RTT + INTERP_DELAY + 2 ticks)` ago. The provisional balance values are in `packages/game-core/src/constants.ts`.
+- **Combat:** `game-core` judges FIRE, DASH, SHIELD and RELOAD (alive, fire rate, cooldowns) and the server applies all damage. A laser shot is tested against where the targets were at the shooter's `viewTick`, at most `min(300 ms, smoothed RTT + INTERP_DELAY + 2 ticks)` ago. The provisional balance values are in `packages/game-core/src/constants.ts`.
+- **Weapons:** `arenaJoinOptions(mode, weapon)`, and the same last argument for private rooms: `laser` (default), `pistol`, `smg`, `shotgun` or `sniper`, kept until the match ends. Guns fire bullets that take time to arrive and can be dodged; they have ammo, recoil and a reload (`Action.RELOAD`), and no shield. Clients get a `bullet_start` and a `bullet_end` message per bullet and draw the flight in between with `game-core`'s `bulletDistance`. After a reconnect, drop all drawn bullets: the ones in flight are sent again.
 - **Match:** a room plays one match and is then disposed: `waiting` (up to 10 s; 5 s for a lone player) → `filling` (bots are added) → `countdown` (5 s; 3 s for a lone player; then the room locks) → `playing` (3 minutes, or until one player is left) → `ended` (results for 10 s). Players can only move and act while `playing`. `ArenaState` carries the phase, the safe zone, the pickups and everyone's score and placement. Each match has a UUIDv7 id, and ends with a `match_summary` message: placement, score, eliminations, deaths, damage dealt and the bot label of every participant. The rules are in `packages/game-core/src/match.ts`, and their numbers are provisional.
-- **Bots:** they fill a room up to 6 participants, and one makes room for each human who joins before the countdown ends; with 6 to 8 humans there are none. They have no connection: `packages/bot-brain` turns the game state into an `InputMsg` per tick, which takes the same way as a human's (schema, queue, credits, rules). Names start with `[BOT]`. `BOT_DIFFICULTY` is `easy`, `normal` or `hard`.
+- **Bots:** they fill a room up to 6 participants, and one makes room for each human who joins before the countdown ends; with 6 to 8 humans there are none. They have no connection: `packages/bot-brain` turns the game state into an `InputMsg` per tick, which takes the same way as a human's (schema, queue, credits, rules). Names start with `[BOT]`. Five bots have all five weapons. `BOT_DIFFICULTY` is `easy`, `normal` or `hard`.
 - **Private rooms:** `client.create("arena-private", privateHostOptions(bots))` makes one, and `state.roomCode` is its code (6 characters, 2 hours). Others ask `GET /api/rooms/<code>` for the room id and call `client.joinById(roomId, privateJoinOptions(code))`. The share link is the website plus `roomSharePath(code)`. Without bots, a match needs a second human: `phaseEndsAt` is 0 until then.
 - **Determinism:** `game-core` is pure. ESLint (`@arena/config/eslint/game-core`) fails on `Math.random`, `Date`, `performance`, Node modules and globals, DOM globals and dynamic `import()` in `packages/game-core/src`, and its build has no Node or DOM types. `pnpm test:determinism` replays a scripted match and compares its state hash with one recorded from earlier runs.
 - **Logs:** one JSON line per event (Pino), tagged with `service` and `release` (the git SHA). Room lines carry `roomId` and `matchId`, player lines `sessionId` and `userId`; `matchId` is `null` until the match starts, and `userId` comes from the game token. Tokens, cookies and secrets are removed from every line and from Sentry events. Set `LOG_LEVEL` to change the level (default `info`).
@@ -112,8 +115,8 @@ These use `DATABASE_URL` and `REDIS_URL` from the environment or else from `.env
 Bump the version in the package's `package.json` on `main`, then push a tag; `release.yml` publishes it to npm:
 
 ```bash
-git tag arena-protocol-v0.7.0 && git push origin arena-protocol-v0.7.0
-git tag arena-game-core-v0.7.0 && git push origin arena-game-core-v0.7.0
+git tag arena-protocol-v0.8.0 && git push origin arena-protocol-v0.8.0
+git tag arena-game-core-v0.8.0 && git push origin arena-game-core-v0.8.0
 ```
 
 ## Repository layout (SRS §6, backend part)

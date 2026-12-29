@@ -5,6 +5,7 @@
  */
 import type { ArenaJoinOptions, GameMode, PrivateHostOptions, PrivateJoinOptions } from "./arenaJoin.js";
 import { CORE_MODE } from "./arenaJoin.js";
+import type { Weapon } from "./weapon.js";
 
 /**
  * Version of the client-server message formats, and the single source of
@@ -25,22 +26,25 @@ import { CORE_MODE } from "./arenaJoin.js";
  *    have a room name and options of their own, ArenaState carries names, bot
  *    labels, deaths, damage, the room code and the bot setting, and the server
  *    sends a match summary. A lone player's match starts, with bots.
+ * 6: Sprint 7 guns: a weapon in every kind of join options, the RELOAD action,
+ *    bullet start and end messages, the weapon, ammo, reload and recoil in
+ *    PlayerState, and the weapon in match summaries and stored matches.
  */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
-/** Join options for this client's protocol version. */
-export function arenaJoinOptions(mode: GameMode = CORE_MODE): ArenaJoinOptions {
-  return { protocolVersion: PROTOCOL_VERSION, mode };
+/** Join options for this client's protocol version. Without a weapon the player gets DEFAULT_WEAPON. */
+export function arenaJoinOptions(mode: GameMode = CORE_MODE, weapon?: Weapon): ArenaJoinOptions {
+  return { protocolVersion: PROTOCOL_VERSION, mode, ...(weapon && { weapon }) };
 }
 
 /** Options for `client.create(PRIVATE_ARENA_ROOM, ...)`. The room's code then appears in `state.roomCode`. */
-export function privateHostOptions(bots: boolean, mode: GameMode = CORE_MODE): PrivateHostOptions {
-  return { protocolVersion: PROTOCOL_VERSION, mode, bots };
+export function privateHostOptions(bots: boolean, mode: GameMode = CORE_MODE, weapon?: Weapon): PrivateHostOptions {
+  return { protocolVersion: PROTOCOL_VERSION, mode, bots, ...(weapon && { weapon }) };
 }
 
 /** Options for `client.joinById(roomId, ...)`, with the room id from GET /api/rooms/:code. */
-export function privateJoinOptions(code: string): PrivateJoinOptions {
-  return { protocolVersion: PROTOCOL_VERSION, code };
+export function privateJoinOptions(code: string, weapon?: Weapon): PrivateJoinOptions {
+  return { protocolVersion: PROTOCOL_VERSION, code, ...(weapon && { weapon }) };
 }
 
 /** The refresh instruction a client with another PROTOCOL_VERSION receives. */
@@ -71,6 +75,20 @@ export {
   type PrivateJoinOptions,
 } from "./arenaJoin.js";
 export { ALL_ACTIONS, Action, INPUT_MESSAGE, UINT32_MAX, inputMsgSchema, type InputMsg } from "./inputMsg.js";
+export {
+  BULLET_END_MESSAGE,
+  BULLET_START_MESSAGE,
+  DEFAULT_WEAPON,
+  WEAPONS,
+  bulletEndMsgSchema,
+  bulletEndSchema,
+  bulletStartMsgSchema,
+  bulletStartSchema,
+  weaponSchema,
+  type BulletEnd,
+  type BulletStart,
+  type Weapon,
+} from "./weapon.js";
 export { PING_MESSAGE, PONG_MESSAGE, pingMsgSchema, pongMsgSchema, type PingMsg, type PongMsg } from "./pingMsg.js";
 export { MAX_MESSAGES_PER_SECOND, MAX_MESSAGE_BYTES, RECONNECTION_WINDOW_S } from "./limits.js";
 export {

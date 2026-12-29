@@ -7,9 +7,10 @@
  *               (the inputs stay queued)
  * - queue_full: an input dropped because the player's queue was full
  * - rate_limit: a connection kicked for its message rate or message size
- * - cooldown:   one per FIRE, DASH or SHIELD action that came before the fire
- *               interval or the cooldown was over (the rest of the input counts)
- * - dead:       one per FIRE, DASH or SHIELD action of a dead player
+ * - cooldown:   one per action that wasn't ready: before the fire interval or the
+ *               cooldown was over, during a reload, RELOAD with a full magazine, or
+ *               SHIELD with a gun (the rest of the input counts)
+ * - dead:       one per action of a dead player
  */
 export const REJECTION_REASONS = ["schema", "budget", "queue_full", "rate_limit", "cooldown", "dead"] as const;
 export type RejectionReason = (typeof REJECTION_REASONS)[number];

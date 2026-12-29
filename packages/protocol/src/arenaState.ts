@@ -9,8 +9,8 @@
  * prediction and reconciliation (S2) compare them bit for bit.
  *
  * The combat fields (S3) have the names and meaning of game-core's PlayerState,
- * so a client can rebuild that state and predict its own dash, shield and fire
- * rate from it. They only go from the server to clients.
+ * so a client can rebuild that state and predict its own dash, shield, fire rate,
+ * ammo and reload from it. They only go from the server to clients.
  *
  * The match fields (S4) are the phase of the room, the safe zone, the pickups and
  * the scores. Clients show them and never decide them.
@@ -19,6 +19,7 @@ import { schema, t, type SchemaType } from "@colyseus/schema";
 import { z } from "zod";
 import { UINT32_MAX } from "./inputMsg.js";
 import { roomCodeSchema } from "./roomCode.js";
+import { DEFAULT_WEAPON, weaponSchema, type Weapon } from "./weapon.js";
 
 export const PlayerState = schema(
   {
@@ -48,6 +49,14 @@ export const PlayerState = schema(
     dashTicksLeft: t.uint8().default(0),
     dashX: t.float64().default(0),
     dashY: t.float64().default(0),
+    /** Picked before the match, and the same until it ends. */
+    weapon: t.string<Weapon>().default(DEFAULT_WEAPON),
+    /** Shots left in the magazine. 0 for the laser, which needs none. */
+    ammo: t.uint8().default(0),
+    /** The serverTick from which the magazine is full again. 0 when not reloading. */
+    reloadUntil: t.uint32().default(0),
+    /** What recoil added to the spread of the last shot, in radians. */
+    recoil: t.float64().default(0),
   },
   "PlayerState",
 );
@@ -167,6 +176,10 @@ export const playerStateSchema = z.strictObject({
   dashTicksLeft: uint(0xff),
   dashX: finite(),
   dashY: finite(),
+  weapon: weaponSchema,
+  ammo: uint(0xff),
+  reloadUntil: uint(UINT32_MAX),
+  recoil: finite().min(0),
 });
 export type PlayerStateSnapshot = z.infer<typeof playerStateSchema>;
 

@@ -1,7 +1,7 @@
 /** The arena room without a network or a clock, for tests that need exact ticks. */
 import { EventEmitter } from "node:events";
 import type { Client } from "@colyseus/core";
-import { CORE_MODE, INPUT_MESSAGE, type InputMsg, type MatchPhase } from "@pragyan0000/arena-protocol";
+import { CORE_MODE, INPUT_MESSAGE, type InputMsg, type MatchPhase, type Weapon } from "@pragyan0000/arena-protocol";
 import type { RejectionReason } from "../src/rejections.js";
 import { ArenaMatchRoom, type ArenaRoomSettings } from "../src/rooms/ArenaMatchRoom.js";
 import type { KickReason } from "../src/rooms/ArenaRoom.js";
@@ -83,12 +83,15 @@ export class SimulatedRoom extends ArenaMatchRoom {
     }
     throw new Error(`still ${this.state.phase} after ${limit} ticks`);
   }
-  join(sessionId: string, userId = `user-${sessionId}`) {
+  join(sessionId: string, userId = `user-${sessionId}`, weapon?: Weapon) {
     const ref = Object.assign(new EventEmitter(), { readyState: 3, terminate: () => undefined });
-    const client = { sessionId, ref, auth: { userId, name: `Name ${sessionId}` }, state: 1, reconnectionToken: "", leave: () => undefined, send: () => undefined } as unknown as Client;
-    this.onJoin(client);
+    const received: Array<[type: string, message: unknown]> = [];
+    const client = { sessionId, ref, auth: { userId, name: `Name ${sessionId}` }, state: 1, reconnectionToken: "", leave: () => undefined, send: (type: string, message: unknown) => void received.push([type, message]) } as unknown as Client;
+    this.onJoin(client, { weapon });
     return {
       client,
+      /** What the room sent to this player alone. */
+      received,
       state: this.state.players.get(sessionId)!,
       send: (msg: InputMsg) => this.messages[INPUT_MESSAGE](client, msg),
     };

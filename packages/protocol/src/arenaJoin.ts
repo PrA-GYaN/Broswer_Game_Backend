@@ -3,7 +3,7 @@
  *
  * A client joins with
  *   client.auth.token = gameToken;   // from POST /api/game-token
- *   client.joinOrCreate(ARENA_ROOM, arenaJoinOptions(CORE_MODE))
+ *   client.joinOrCreate(ARENA_ROOM, arenaJoinOptions(CORE_MODE, weapon))
  * (arenaJoinOptions and protocolMismatchMessage live in index.ts, next to
  * PROTOCOL_VERSION.) Private rooms: see roomCode.ts.
  * Rooms are grouped by `mode` (filterBy(["mode"])). The server checks
@@ -13,6 +13,7 @@
  */
 import { z } from "zod";
 import { roomCodeSchema } from "./roomCode.js";
+import { weaponSchema } from "./weapon.js";
 
 /** Name the game server registers the arena room under. */
 export const ARENA_ROOM = "arena";
@@ -30,9 +31,13 @@ export const CORE_MODE = "ffa";
 export const gameModeSchema = z.string().regex(/^[a-z][a-z0-9-]{0,23}$/);
 export type GameMode = z.infer<typeof gameModeSchema>;
 
+/** What the player fights with until the match ends. DEFAULT_WEAPON if it is left out; an unknown one is refused. */
+const weapon = weaponSchema.optional();
+
 export const arenaJoinOptionsSchema = z.strictObject({
   protocolVersion: z.number().int(),
   mode: gameModeSchema,
+  weapon,
 });
 export type ArenaJoinOptions = z.infer<typeof arenaJoinOptionsSchema>;
 
@@ -42,6 +47,7 @@ export const privateHostOptionsSchema = z.strictObject({
   mode: gameModeSchema,
   /** Whether bots fill the room. */
   bots: z.boolean(),
+  weapon,
 });
 export type PrivateHostOptions = z.infer<typeof privateHostOptionsSchema>;
 
@@ -49,6 +55,7 @@ export type PrivateHostOptions = z.infer<typeof privateHostOptionsSchema>;
 export const privateJoinOptionsSchema = z.strictObject({
   protocolVersion: z.number().int(),
   code: roomCodeSchema,
+  weapon,
 });
 export type PrivateJoinOptions = z.infer<typeof privateJoinOptionsSchema>;
 

@@ -171,6 +171,8 @@ export const matchPlayers = pgTable(
     userId: text("user_id").references(() => user.id, { onDelete: "restrict" }),
     /** With its [BOT] label. Null for a human. */
     botName: text("bot_name"),
+    /** protocol's Weapon. The default is right for every match before there were guns, and for the server version that knows none. */
+    weapon: text("weapon").notNull().default("laser"),
     placement: smallint("placement").notNull(),
     score: integer("score").notNull(),
     eliminations: integer("eliminations").notNull(),

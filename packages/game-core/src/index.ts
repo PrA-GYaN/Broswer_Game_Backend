@@ -9,6 +9,7 @@
 export {
   ACTION_DASH,
   ACTION_FIRE,
+  ACTION_RELOAD,
   ACTION_SHIELD,
   ARENA_HEIGHT,
   ARENA_MAP,
@@ -19,11 +20,13 @@ export {
   DASH_TICKS,
   ELIMINATION_SCORE,
   FIRE_INTERVAL_TICKS,
+  GUNS,
   HEALTH_PICKUP_HP,
   LASER_DAMAGE,
   LASER_RANGE,
   LAST_STANDING_SCORE,
   MATCH_TICKS,
+  MAX_HEAD_START_TICKS,
   MAX_HP,
   MATCH_PICKUPS,
   PICKUP_RADIUS,
@@ -35,11 +38,16 @@ export {
   SURVIVAL_SCORE_PER_SECOND,
   TICK_MS,
   TICK_RATE,
+  WEAPON_IDS,
   ZONE_DAMAGE_PER_TICK,
   ZONE_RADII,
   ZONE_SHRINK_INTERVAL_TICKS,
+  type GunId,
+  type GunProfile,
+  type WeaponId,
 } from "./constants.js";
-export { applyActions, castLaser, hitboxOf, hurtPlayer, isShielded } from "./combat.js";
+export { advanceBullets, bulletDistance, clearBullets, fireGun, type BulletsResult, type ShotResult } from "./bullets.js";
+export { applyActions, castLaser, fireIntervalOf, gunOf, hitboxOf, hurtPlayer, isShielded, recoilAt } from "./combat.js";
 export { resolveCollisions } from "./collision.js";
 export { abandonMatch, checkMatchEnd, standings, startMatch, updateMatch } from "./match.js";
 export { movePlayer } from "./move.js";
@@ -61,7 +69,11 @@ export {
 export { isOutsideZone, nextZoneShrink, zoneAt } from "./zone.js";
 export type {
   ActionResult,
+  Bullet,
+  BulletEnd,
+  BulletEndReason,
   GameState,
+  GunsState,
   Hitbox,
   MatchEndReason,
   MatchState,

@@ -196,6 +196,13 @@ importers:
         version: 6.0.3
 
   apps/bots:
+    dependencies:
+      '@arena/bot-brain':
+        specifier: workspace:*
+        version: link:../../packages/bot-brain
+      '@pragyan0000/arena-game-core':
+        specifier: workspace:*
+        version: link:../../packages/game-core
     devDependencies:
       '@arena/config':
         specifier: workspace:*

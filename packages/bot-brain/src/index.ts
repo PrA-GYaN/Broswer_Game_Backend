@@ -12,3 +12,4 @@ export { BOT_DIFFICULTIES, DEFAULT_BOT_DIFFICULTY, type BotDifficulty, type BotD
 export { createBotMemory, type BotMemory } from "./memory.js";
 export { decide } from "./decide.js";
 export { BOT_NAMES } from "./names.js";
+export { TACTICS, type Tactics } from "./weapons.js";

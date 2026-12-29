@@ -105,6 +105,12 @@
         "FLY_*"
       ]
     },
+    "balance": {
+      "dependsOn": [
+        "build"
+      ],
+      "cache": false
+    },
     "load": {
       "dependsOn": [
         "build"

@@ -8,7 +8,10 @@
  *   average, but one that stalled briefly can catch up (ADR-005).
  * - game-core judges and applies each input's actions (fire, dash, shield). A
  *   shot is tested against where the other players were at the shooter's
- *   viewTick, within a limit (rewind.ts, ADR-004).
+ *   viewTick, within a limit (rewind.ts, ADR-004). That is the laser. Guns fire bullets,
+ *   which game-core moves every tick; they are never rewound, but get a small head start
+ *   (headStart.ts, ADR-012). Clients get a message when a bullet starts and when it ends.
+ * - Every player picks a weapon when they join and keeps it until they leave the room.
  * - Colyseus sends the ArenaState schema to clients at 20 Hz. `serverTick`
  *   changes every tick, so every patch carries it.
  * - Clients only send InputMsg and PongMsg, validated by strict protocol
@@ -38,13 +41,17 @@ import {
   ARENA_MAP,
   LASER_DAMAGE,
   TICK_RATE,
+  WEAPON_IDS,
   abandonMatch,
   addPlayer,
+  advanceBullets,
   advancePlayerWithActions,
   castLaser,
   checkMatchEnd,
+  clearBullets,
   createState,
   damagePlayer,
+  fireGun,
   hitboxOf,
   idleTick,
   nextZoneShrink,
@@ -55,12 +62,16 @@ import {
   stepWithActions,
   updateMatch,
   type ActionResult,
+  type Bullet,
   type GameState,
   type MatchEndReason,
 } from "@pragyan0000/arena-game-core";
 import {
   ALREADY_IN_ROOM_CODE,
   ArenaState,
+  BULLET_END_MESSAGE,
+  BULLET_START_MESSAGE,
+  DEFAULT_WEAPON,
   GAME_TOKEN_REJECTED_CODE,
   INPUT_MESSAGE,
   MATCH_STARTED_CODE,
@@ -79,12 +90,16 @@ import {
   inputMsgSchema,
   pongMsgSchema,
   protocolMismatchMessage,
+  weaponSchema,
   type ArenaJoinOptions,
+  type BulletEnd,
+  type BulletStart,
   type InputMsg,
   type MatchPhase,
   type MatchSummary,
   type ParticipantSummary,
   type PingMsg,
+  type Weapon,
 } from "@pragyan0000/arena-protocol";
 import type { z } from "zod";
 import { authorisePlayer } from "../access/access.js";
@@ -102,6 +117,7 @@ import { MatchLifecycle } from "./MatchLifecycle.js";
 import { OverflowTimer } from "./OverflowTimer.js";
 import { PositionHistory } from "./PositionHistory.js";
 import { RttTracker } from "./RttTracker.js";
+import { headStartTicks } from "./headStart.js";
 import { newMatchId } from "./matchId.js";
 import { rewindTicks } from "./rewind.js";
 
@@ -222,6 +238,7 @@ interface RosterEntry {
   readonly name: string;
   /** Null for a bot. */
   readonly userId: string | null;
+  readonly weapon: Weapon;
 }
 
 /** An input applied in the current tick, and what became of its actions. */
@@ -270,6 +287,11 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
   /** Passed from step 3 to step 4, and from step 4 to step 5, of the same tick. */
   #applied: AppliedInput[] = [];
   #shots: Shot[] = [];
+  /** The players at the end of the last tick: where they were when the bullets of this tick set off. */
+  #before: GameState["players"] = [];
+  /** The bullets that started and ended in this tick, for the clients. */
+  #started: BulletStart[] = [];
+  #ended: BulletEnd[] = [];
 
   override messages = {
     [INPUT_MESSAGE]: (client: Client, message: unknown) => {
@@ -326,21 +348,24 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     return super.hasReachedMaxClients() ? "full" : "open";
   }
 
-  override onJoin(client: Client, _options?: unknown): void {
+  override onJoin(client: Client, options?: unknown): void {
     // A seat reserved before the match started, and used too late (R30-06-00).
     if (!this.acceptsPlayers) throw new ServerError(MATCH_STARTED_CODE, "This match has already started. Please join again.");
     const player = client.auth as PlayerIdentity | undefined;
     // Without an identity onAuth didn't run. Blocked: removed by an operator since it did.
     if (!player || isBlocked(player.userId)) throw new ServerError(GAME_TOKEN_REJECTED_CODE, "You can't join this room.");
+    // As the client sent it: onAuth has checked it, but not when the server itself makes the room (tests).
+    const picked = weaponSchema.default(DEFAULT_WEAPON).safeParse((options as { weapon?: unknown } | undefined)?.weapon);
+    if (!picked.success) throw new ServerError(INVALID_JOIN_OPTIONS_CODE, "Invalid join options: weapon");
     this.#makeWayFor(player.userId);
     this.guard(client);
-    this.#sim = addPlayer(this.#sim, client.sessionId);
+    this.#sim = addPlayer(this.#sim, client.sessionId, picked.data);
     this.#sessions.set(client.sessionId, { ...newParticipant(player.name), userId: player.userId, client, connected: true, rtt: new RttTracker() });
     this.lifecycle.playerJoined(this.#sim.tick);
-    this.#showPlayer(client.sessionId, player.name, false);
+    this.#showPlayer(client.sessionId, player.name, false, picked.data);
     this.#adjustBots(); // a human takes the place of a bot (R30-05-00)
     this.#publish();
-    this.#playerLog(client).info({ players: this.#sessions.size }, "player joined");
+    this.#playerLog(client).info({ players: this.#sessions.size, weapon: picked.data }, "player joined");
   }
 
   /**
@@ -373,7 +398,10 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     session.hold.catch(() => undefined);
   }
 
-  /** The player is back: same slot, character, position and lastProcessedSeq, on a fresh connection. */
+  /**
+   * The player is back: same slot, character, weapon, position and lastProcessedSeq, on a
+   * fresh connection. They have missed the start of the bullets in flight, so they get those again.
+   */
   override onReconnect(client: Client): void {
     const session = this.#sessions.get(client.sessionId);
     if (!session) throw new ServerError(CloseCode.FAILED_TO_RECONNECT, "This player is no longer in the room.");
@@ -385,6 +413,8 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     session.overflow.reset();
     session.droppedThisTick = false;
     session.rtt.reset();
+    const { bullets } = this.#sim.guns;
+    if (bullets.length > 0) client.send(BULLET_START_MESSAGE, bullets.map(startOf));
     this.#playerLog(client).info({ players: this.#sessions.size }, "player reconnected");
   }
 
@@ -431,8 +461,9 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     this.state.players.delete(id);
   }
 
-  #showPlayer(id: string, name: string, bot: boolean): void {
+  #showPlayer(id: string, name: string, bot: boolean, weapon: Weapon): void {
     const player = new PlayerState();
+    player.weapon = weapon;
     player.name = name;
     player.bot = bot;
     this.state.players.set(id, player);
@@ -458,9 +489,11 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     // Which names come first depends on the seed, so rooms don't all have the same bots.
     const names = BOT_NAMES.map((_, i) => botDisplayName(BOT_NAMES[((this.#seed >>> 0) + i) % BOT_NAMES.length]!));
     const name = names.find((candidate) => !taken.has(candidate))!;
-    this.#sim = addPlayer(this.#sim, id);
+    // One after the other, so that the 5 bots of a lone player have all 5 weapons. Where it starts depends on the seed.
+    const weapon = WEAPON_IDS[((this.#seed >>> 0) + this.#botCount) % WEAPON_IDS.length]!;
+    this.#sim = addPlayer(this.#sim, id, weapon);
     this.#bots.set(id, { ...newParticipant(name), memory: createBotMemory(id, this.#seed, BOT_DIFFICULTIES[this.#settings.botDifficulty]) });
-    this.#showPlayer(id, name, true);
+    this.#showPlayer(id, name, true, weapon);
   }
 
   #removeBot(id: string): void {
@@ -520,6 +553,7 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     this.#recordHistory(); // 7
     this.#checkMatchEnd(); // 8
 
+    this.#sendBullets();
     this.#publish();
     this.#kickOverflowing();
   }
@@ -573,6 +607,7 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
    */
   #processInputs(): void {
     this.#applied = [];
+    this.#before = this.#sim.players;
     if (this.lifecycle.phase !== "playing") {
       this.#discardInputs();
       this.#sim = this.lifecycle.phase === "ended" ? idleTick(this.#sim) : step(this.#sim);
@@ -628,19 +663,40 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
   }
 
   /**
-   * Step 5: shots and damage (S3-T08, S3-T09). Movement collisions are part of
+   * Step 5: shots and damage (S3-T08, S3-T09, S7-T04). Movement collisions are part of
    * step 3, as in the client's prediction.
+   *
+   * The bullets already in flight come first: they fly while the players move, and the
+   * shots are fired where everybody has arrived. Oldest first, so the order is fixed.
    *
    * Shots are resolved in player id order, so the result doesn't depend on the
    * order messages arrived in. A player killed by an earlier shot doesn't get
    * theirs. The fire interval allows each player at most one shot per tick.
    */
   #resolveCombat(): void {
+    this.#apply(advanceBullets(this.#sim, this.#before));
     this.#shots.sort((a, b) => (a.shooterId < b.shooterId ? -1 : 1));
     for (const shot of this.#shots) this.#resolveShot(shot);
   }
 
+  /** Takes over what game-core did with the bullets. */
+  #apply({ state, fired = [], ended }: { state: GameState; fired?: readonly Bullet[]; ended: readonly BulletEnd[] }): void {
+    this.#sim = state;
+    this.#started.push(...fired.map(startOf));
+    this.#ended.push(...ended);
+  }
+
+  /** At most one message of each kind per tick, the starts first: a bullet can end in the tick it is fired in. */
+  #sendBullets(): void {
+    if (this.#started.length > 0) this.broadcast(BULLET_START_MESSAGE, this.#started);
+    if (this.#ended.length > 0) this.broadcast(BULLET_END_MESSAGE, this.#ended);
+    this.#started = [];
+    this.#ended = [];
+  }
+
   /**
+   * A gun's bullets start where the shooter is now, with a head start for their delay.
+   *
    * The laser starts where the shooter is now and is tested against where the
    * others were at the shooter's viewTick, within the rewind limit. That only
    * reads recorded copies; the damage goes to the target as they are now.
@@ -649,6 +705,7 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     const { tick, players } = this.#sim;
     const shooter = players.find((p) => p.id === shooterId);
     if (!shooter?.alive) return;
+    if (shooter.weapon !== "laser") return this.#apply(fireGun(this.#sim, shooterId, aim, headStartTicks(this.smoothedRtt(shooterId))));
     const rewind = rewindTicks(tick, viewTick, this.smoothedRtt(shooterId), this.#settings.interpDelayMs);
     // The current tick is recorded in step 7, so for no rewind the live positions are used.
     const hitboxes = rewind === 0 ? players.map(hitboxOf) : this.#history.at(tick - rewind);
@@ -686,8 +743,9 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     this.#match = { id: newMatchId(), seed: this.#seed, map: ARENA_MAP.id, mode: this.state.mode, region, serverVersion, startedAt: new Date() };
     this.setMatchId(this.#match.id);
     this.#sim = startMatch(this.#sim);
-    for (const [id, { name, userId }] of this.#sessions) this.#roster.set(id, { name, userId });
-    for (const [id, { name }] of this.#bots) this.#roster.set(id, { name, userId: null });
+    const weaponOf = new Map(this.#sim.players.map((p) => [p.id, p.weapon]));
+    for (const [id, { name, userId }] of this.#sessions) this.#roster.set(id, { name, userId, weapon: weaponOf.get(id)! });
+    for (const [id, { name }] of this.#bots) this.#roster.set(id, { name, userId: null, weapon: weaponOf.get(id)! });
     const { id: _id, ...details } = this.#match;
     this.log.info({ ...details, players: this.#sessions.size, bots: this.#bots.size }, "match started");
   }
@@ -703,6 +761,7 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     this.#sim = checkMatchEnd(before);
     const { match } = this.#sim;
     if (this.#sim === before || !match?.end) return;
+    this.#apply(clearBullets(this.#sim));
     this.#enter("ended");
     const { id: matchId, mode, map: mapId } = this.#match!;
     const { reason, durationMs, participants } = this.#finish();
@@ -724,15 +783,16 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
     const durationMs = Math.round(((tick - startTick) * 1000) / TICK_RATE);
     const participants = standings(this.#sim)
       .map((standing) => {
-        const { name, userId } = this.#roster.get(standing.id)!;
-        return { ...standing, name, bot: userId === null };
+        const { name, userId, weapon } = this.#roster.get(standing.id)!;
+        return { ...standing, name, bot: userId === null, weapon };
       })
       .sort((a, b) => a.placement - b.placement || (a.id < b.id ? -1 : 1));
     this.log.info({ reason, durationMs, participants: participants.map((p) => ({ ...p, userId: this.#roster.get(p.id)!.userId })) }, "match ended");
 
-    const players = participants.map(({ id, name, bot, placement, score, eliminations, deaths, damageDealt }) => ({
+    const players = participants.map(({ id, name, bot, weapon, placement, score, eliminations, deaths, damageDealt }) => ({
       userId: this.#roster.get(id)!.userId,
       botName: bot ? name : null,
+      weapon,
       placement,
       score,
       eliminations,
@@ -801,6 +861,9 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
       player.dashTicksLeft = p.dashTicksLeft;
       player.dashX = p.dashX;
       player.dashY = p.dashY;
+      player.ammo = p.ammo;
+      player.reloadUntil = p.reloadUntil;
+      player.recoil = p.recoil;
     }
     this.state.phase = this.lifecycle.phase;
     this.state.phaseEndsAt = this.lifecycle.endsAt;
@@ -854,6 +917,11 @@ export class ArenaMatchRoom extends ArenaRoom<{ state: ArenaState }> {
   protected override userIdOf(client: Client): string | null {
     return this.#sessions.get(client.sessionId)?.userId ?? (client.auth as PlayerIdentity | undefined)?.userId ?? null;
   }
+}
+
+/** What clients are told about a bullet, once. */
+function startOf({ id, shooterId, weapon, originX, originY, angle, firedAt, headStart }: Bullet): BulletStart {
+  return { id, shooterId, weapon, x: originX, y: originY, angle, tick: firedAt, headStart };
 }
 
 function countBits(mask: number): number {
