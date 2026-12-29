@@ -61,8 +61,8 @@ describe("the game token (R30-15-00, R80-08-00)", () => {
     for (const token of Object.values(wrong)) {
       server.sdk.auth.token = token;
       for (const attempt of [
-        () => server.sdk.joinOrCreate(ARENA_ROOM, arenaJoinOptions("other")),
-        () => server.sdk.create(ARENA_ROOM, arenaJoinOptions("other")),
+        () => server.sdk.joinOrCreate(ARENA_ROOM, arenaJoinOptions("e2e-other")),
+        () => server.sdk.create(ARENA_ROOM, arenaJoinOptions("e2e-other")),
         () => server.sdk.joinById(roomId, arenaJoinOptions()),
         () => server.sdk.create(PRIVATE_ARENA_ROOM, privateHostOptions(true)),
       ]) {

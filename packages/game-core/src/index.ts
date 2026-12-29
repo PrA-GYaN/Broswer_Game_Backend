@@ -87,3 +87,20 @@ export type {
   Standing,
   Zone,
 } from "./types.js";
+// The 3D mode (Sprint 8). Nothing above depends on it. A position is the middle of a player's feet, and y points up.
+export {
+  ACTION_JUMP,
+  BULLET_GRAVITY,
+  EYE_HEIGHT,
+  GRAVITY,
+  GUNS_3D,
+  JUMP_SPEED,
+  MAX_FALL_SPEED,
+  MAX_PITCH,
+  PLAYER_HEIGHT,
+} from "./world3d/constants.js";
+export { hasFallenOut, moveBody, separateBodies, spawnBody } from "./world3d/body.js";
+export { advanceBullets3d, fireGun3d } from "./world3d/bullets.js";
+export { ARENA_3D, type Map3d, type MapBox, type MapRamp, type MapSolid } from "./world3d/map.js";
+export { createWorld3d, type Hit, type World3d } from "./world3d/trace.js";
+export type { Body, Bullet3d, BulletEnd3d, PlayerInput3d, Vec3 } from "./world3d/types.js";

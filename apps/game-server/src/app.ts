@@ -22,6 +22,7 @@ import { HttpGate, RateLimiter } from "./access/httpGate.js";
 import { RoomCodes } from "./access/roomCodes.js";
 import { serveKicks } from "./admin/kickChannel.js";
 import { PROCESS_MACHINE_KEY, createFlyReplayHandler } from "./fly-routing.js";
+import { LoadRun } from "./fps/loadRun.js";
 import { rootLogger } from "./logger.js";
 import { startMaintenance } from "./maintenance.js";
 import { ResultRecorder } from "./results/recorder.js";
@@ -85,6 +86,8 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
   new HttpGate(limiter, env).protect(httpServer);
   let kicks: Awaited<ReturnType<typeof serveKicks>> | undefined;
   let maintenance: ReturnType<typeof startMaintenance> | undefined;
+  // Without the switch there is nothing of the 3D mode on this server (R40-06).
+  const fps = env.FPS_BOT_MATCH === "on" ? new LoadRun(rootLogger()) : undefined;
 
   const beforeUpgrade = createFlyReplayHandler(
     env.FLY_MACHINE_ID,
@@ -122,10 +125,10 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
         });
       });
       registerApi(app, { auth, tokens, activeBan: banOf, limiter, roomCodes, read: { db, redis, stats } });
-      // Only this process. /api/stats has the total.
+      // Only this process. /api/stats has the total. With FPS_BOT_MATCH also the tick times of the 3D run.
       app.get("/stats", (_req, res) => {
         res.setHeader("cache-control", "no-store");
-        res.json(processStats());
+        res.json({ ...processStats(), ...(fps && { fps: fps.report() }) });
       });
       app.get("/", (_req, res) => {
         res.type("text/plain").send("Project Arena game server");
@@ -139,6 +142,7 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
       kicks = await serveKicks(redis);
       stats.start();
       maintenance = startMaintenance(db, redis, rootLogger());
+      fps?.start();
     },
   });
 
@@ -146,6 +150,7 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
 
   server.onShutdown(async () => {
     state.draining = true;
+    fps?.stop();
     await presence.hdel(PROCESS_MACHINE_KEY, matchMaker.processId).catch(() => undefined);
     await kicks?.stop();
     maintenance?.stop();

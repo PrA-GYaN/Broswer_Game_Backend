@@ -69,7 +69,7 @@ async function clients({ weapon, fire }: Run, tokens: string[], seconds: number)
   const join = async (token: string) => {
     const sdk = new ColyseusSDK(`ws://127.0.0.1:${PORT}`);
     sdk.auth.token = token;
-    const room = await sdk.joinOrCreate("range", arenaJoinOptions("range", weapon));
+    const room = await sdk.joinOrCreate("range", arenaJoinOptions("e2e-range", weapon));
     room.onMessage(PING_MESSAGE, ({ id }: { id: number }) => room.send(PONG_MESSAGE, { id }));
     room.onMessage(BULLET_START_MESSAGE, (list: unknown[]) => void (counting && (received.starts += list.length)));
     room.onMessage(BULLET_END_MESSAGE, (list: unknown[]) => void (counting && (received.ends += list.length)));

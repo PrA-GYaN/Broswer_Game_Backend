@@ -1,6 +1,6 @@
 import { defineConfig } from "vitest/config";
 
-// `pnpm test` runs with --coverage. Movement, collisions, combat and the match rules must keep 100 %
+// `pnpm test` runs with --coverage. Movement, collisions, combat, the match rules and the 3D world must keep 100 %
 // branch (and line) coverage (R30-07-00): CI's unit job fails if they drop.
 export default defineConfig({
   test: {
@@ -18,6 +18,7 @@ export default defineConfig({
         "src/zone.ts": { 100: true },
         "src/pickups.ts": { 100: true },
         "src/match.ts": { 100: true },
+        "src/world3d/*.ts": { 100: true },
       },
     },
   },
