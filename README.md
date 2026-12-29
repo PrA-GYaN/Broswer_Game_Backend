@@ -4,7 +4,7 @@ The server side of Project Arena, a real-time multiplayer browser arena game: th
 
 The website and browser game client live in the frontend repository, [Broswer_Game_Frontend](https://github.com/PrA-GYaN/Broswer_Game_Frontend).
 
-**Status:** Sprint 7 (guns in Classic, server side): players pick a laser, pistol, SMG, shotgun or sniper rifle when they join. Finished matches are recorded, humans have ratings, accounts have leaderboards, profiles and a match history, and guests keep their results when they sign in. A lone player gets a full match with bots, joining needs a game token from a guest or Google/GitHub session, and private rooms open with a code. Underneath: 3-minute matches with a shrinking safe zone, pickups and scores, combat with lag compensation, input credits, message limits and reconnection.
+**Status:** Sprint 8 (the 3D mode, server side): `fps`, the default mode, is a first-person match with four guns on a map with ramps, crates and a bridge, against bots that find their way through it. Classic stays, with a laser, pistol, SMG, shotgun or sniper rifle. Finished matches are recorded, humans have ratings, accounts have leaderboards, profiles and a match history, and guests keep their results when they sign in. A lone player gets a full match with bots, joining needs a game token from a guest or Google/GitHub session, and private rooms open with a code. Underneath: 3-minute matches with a shrinking safe zone, pickups and scores, combat with lag compensation, input credits, message limits and reconnection.
 
 > **Hosting note:** the game server was originally planned for Fly.io. It is hosted on Render's free plan until real users arrive, and then moves to Fly.io. Until then, production runs a single instance and deploys can cut a running match short (see Deployment).
 
@@ -57,14 +57,15 @@ If a required variable is missing, the server exits and names it:
 
 ## Arena room
 
-- **Joining:** set `client.auth.token` to a game token (see Players and access), then `client.joinOrCreate("arena", arenaJoinOptions(CORE_MODE))` with `@pragyan0000/arena-protocol`. Rooms are grouped by `mode` (`filterBy(["mode"])`), with at most 8 players each. The single Core mode is `ffa`.
+- **Joining:** set `client.auth.token` to a game token (see Players and access), then `client.joinOrCreate("arena", arenaJoinOptions(CORE_MODE))` with `@pragyan0000/arena-protocol`. Rooms are grouped by `mode` (`filterBy(["mode"])`), with at most 8 players each. Classic's mode is `ffa`; the 3D mode is below.
 - **Version check:** the join options carry `protocolVersion`. A client built against another `PROTOCOL_VERSION` is refused with code `426` and a message asking the player to refresh; no room is created or joined.
 - **Authority:** the room runs `game-core`'s `step` once per 33.3 ms tick (30 Hz) and sends the `ArenaState` schema at 20 Hz; `serverTick` changes every tick, so every patch carries it. Clients only send `input` messages (`InputMsg`, a strict Zod schema). An invalid message disconnects the client, and no message can set a position. Inputs that arrive faster than the tick rate wait in a queue of 10 and are applied one per tick, in `seq` order.
 - **Combat:** `game-core` judges FIRE, DASH, SHIELD and RELOAD (alive, fire rate, cooldowns) and the server applies all damage. A laser shot is tested against where the targets were at the shooter's `viewTick`, at most `min(300 ms, smoothed RTT + INTERP_DELAY + 2 ticks)` ago. The provisional balance values are in `packages/game-core/src/constants.ts`.
 - **Weapons:** `arenaJoinOptions(mode, weapon)`, and the same last argument for private rooms: `laser` (default), `pistol`, `smg`, `shotgun` or `sniper`, kept until the match ends. Guns fire bullets that take time to arrive and can be dodged; they have ammo, recoil and a reload (`Action.RELOAD`), and no shield. Clients get a `bullet_start` and a `bullet_end` message per bullet and draw the flight in between with `game-core`'s `bulletDistance`. After a reconnect, drop all drawn bullets: the ones in flight are sent again.
 - **Match:** a room plays one match and is then disposed: `waiting` (up to 10 s; 5 s for a lone player) → `filling` (bots are added) → `countdown` (5 s; 3 s for a lone player; then the room locks) → `playing` (3 minutes, or until one player is left) → `ended` (results for 10 s). Players can only move and act while `playing`. `ArenaState` carries the phase, the safe zone, the pickups and everyone's score and placement. Each match has a UUIDv7 id, and ends with a `match_summary` message: placement, score, eliminations, deaths, damage dealt and the bot label of every participant. The rules are in `packages/game-core/src/match.ts`, and their numbers are provisional.
 - **Bots:** they fill a room up to 6 participants, and one makes room for each human who joins before the countdown ends; with 6 to 8 humans there are none. They have no connection: `packages/bot-brain` turns the game state into an `InputMsg` per tick, which takes the same way as a human's (schema, queue, credits, rules). Names start with `[BOT]`. Five bots have all five weapons. `BOT_DIFFICULTY` is `easy`, `normal` or `hard`.
-- **Private rooms:** `client.create("arena-private", privateHostOptions(bots))` makes one, and `state.roomCode` is its code (6 characters, 2 hours). Others ask `GET /api/rooms/<code>` for the room id and call `client.joinById(roomId, privateJoinOptions(code))`. The share link is the website plus `roomSharePath(code)`. Without bots, a match needs a second human: `phaseEndsAt` is 0 until then.
+- **3D mode:** `client.joinOrCreate(ARENA_3D_ROOM, arenaJoinOptions(FPS_MODE, "smg"))`, where `DEFAULT_MODE` is `FPS_MODE` and `roomsOf(mode)` names the rooms of a mode. It has its own input (`Input3dMsg`: move on the ground, yaw, pitch; `Action3d`: FIRE, RELOAD, JUMP), its own state (`Arena3dState`) and its own bullet messages, which start with a position and a velocity; `game-core`'s `bulletAt3d` draws the flight. There is no laser, dash or shield. The way of a match, private rooms, reconnection, the summary and the results are the same as in Classic, and ratings and leaderboards are kept per mode. The rules and the map are in `packages/game-core/src/world3d`.
+- **Private rooms:** `client.create("arena-private", privateHostOptions(bots))` makes one, and `state.roomCode` is its code (6 characters, 2 hours). Others ask `GET /api/rooms/<code>` for the room id and its mode, and call `client.joinById(roomId, privateJoinOptions(code))`. The share link is the website plus `roomSharePath(code)`. Without bots, a match needs a second human: `phaseEndsAt` is 0 until then.
 - **Determinism:** `game-core` is pure. ESLint (`@arena/config/eslint/game-core`) fails on `Math.random`, `Date`, `performance`, Node modules and globals, DOM globals and dynamic `import()` in `packages/game-core/src`, and its build has no Node or DOM types. `pnpm test:determinism` replays a scripted match and compares its state hash with one recorded from earlier runs.
 - **Logs:** one JSON line per event (Pino), tagged with `service` and `release` (the git SHA). Room lines carry `roomId` and `matchId`, player lines `sessionId` and `userId`; `matchId` is `null` until the match starts, and `userId` comes from the game token. Tokens, cookies and secrets are removed from every line and from Sentry events. Set `LOG_LEVEL` to change the level (default `info`).
 
@@ -88,13 +89,11 @@ When a match ends, or every human has left it, the server records it in one tran
 
 | Request | Answer |
 |---|---|
-| `GET /api/leaderboard?mode=ffa&period=global&page=1&limit=20` | By rating (`global`), or by the match scores of this week, Monday to Sunday UTC (`weekly`) |
+| `GET /api/leaderboard?mode=ffa&period=global&page=1&limit=20` | By rating (`global`), or by the match scores of this week, Monday to Sunday UTC (`weekly`). Without `mode` it is Classic's; the 3D mode's is `mode=fps` |
 | `GET /api/users/<username>` | Ratings and stats |
 | `GET /api/users/<username>/matches?cursor=&limit=20` | Matches, newest first. `nextCursor` leads to the next page |
 | `GET /api/matches/<id>` | One match with all participants. Bots are labelled, and guests are "Guest" |
-| `GET /api/stats` | Humans, bots and rooms on all servers, at most 10 s old. `GET /stats`: this process only |
-
-`GET /stats` also shows how long a tick of the hidden 3D mode takes (`fps`), if the server was started with `FPS_BOT_MATCH=on`. 30 s after the start, 8 scripted players then run and shoot on the 3D map for 3 minutes. Nobody can join it.
+| `GET /api/stats` | Humans, bots and rooms on all servers, at most 10 s old. `GET /stats`: this process only, and once a 3D match has been played also how long its ticks take (`fps`) |
 
 The shapes are in `packages/protocol/src/api.ts`. `limit` is at most 100. Everything else is refused with `400`, and an unknown username or match with `404`.
 
@@ -117,8 +116,8 @@ These use `DATABASE_URL` and `REDIS_URL` from the environment or else from `.env
 Bump the version in the package's `package.json` on `main`, then push a tag; `release.yml` publishes it to npm:
 
 ```bash
-git tag arena-protocol-v0.8.0 && git push origin arena-protocol-v0.8.0
-git tag arena-game-core-v0.8.0 && git push origin arena-game-core-v0.8.0
+git tag arena-protocol-v0.9.0 && git push origin arena-protocol-v0.9.0
+git tag arena-game-core-v0.9.0 && git push origin arena-game-core-v0.9.0
 ```
 
 ## Repository layout (SRS §6, backend part)

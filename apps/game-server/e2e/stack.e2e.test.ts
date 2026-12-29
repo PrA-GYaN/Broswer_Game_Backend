@@ -8,6 +8,13 @@
  */
 import { Client } from "@colyseus/sdk";
 import {
+  ARENA_3D_ROOM,
+  Action3d,
+  FPS_MODE,
+  PRIVATE_ARENA_3D_ROOM,
+  arena3dStateSchema,
+  bulletStart3dMsgSchema,
+  type BulletStart3d,
   Action,
   ARENA_ROOM,
   BULLET_START_MESSAGE,
@@ -153,6 +160,31 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
     }
   });
 
+  it("has a lone guest playing the 3D mode against bots, and finds a private 3D room by its code (S8)", { timeout: 40_000 }, async () => {
+    const mode = `fps-e2e-${Date.now().toString(36)}`;
+    const room = await (await clientOf(`solo3d-${Date.now()}`)).joinOrCreate(ARENA_3D_ROOM, arenaJoinOptions(mode, "smg"));
+    const friend = await clientOf("a");
+    const hosted = await friend.create(PRIVATE_ARENA_3D_ROOM, privateHostOptions(false, mode));
+    const bullets: BulletStart3d[] = [];
+    room.onMessage(BULLET_START_MESSAGE, (message: unknown) => bullets.push(...bulletStart3dMsgSchema.parse(message)));
+    room.onMessage(PING_MESSAGE, ({ id }: { id: number }) => room.send(PONG_MESSAGE, { id }));
+    const seen = (of: typeof room) => arena3dStateSchema.safeParse(of.state?.toJSON?.()).data;
+    try {
+      await expect.poll(() => seen(hosted)?.roomCode).toBeTruthy();
+      const found = await fetch(`${GAME_SERVER_HTTP}/api/rooms/${seen(hosted)!.roomCode}`, { headers: { authorization: `Bearer ${friend.auth.token}` } });
+      expect(roomLookupResponseSchema.parse(await found.json())).toEqual({ roomId: hosted.roomId, mode: FPS_MODE });
+
+      await expect.poll(() => seen(room)?.phase, { timeout: 20_000 }).toBe("playing");
+      expect(Object.values(seen(room)!.players).filter((p) => p.bot)).toHaveLength(5);
+      room.send(INPUT_MESSAGE, { seq: 1, move: { x: 0, z: 0 }, yaw: 0, pitch: 0, actions: Action3d.FIRE });
+      await expect.poll(() => bullets.filter((b) => b.shooterId === room.sessionId).length).toBe(1);
+      const { fps } = (await (await read("/stats")).json()) as { fps?: { ticks: number } };
+      expect(fps?.ticks).toBeGreaterThan(0);
+    } finally {
+      await leave(room, hosted);
+    }
+  });
+
   it("lets nobody in without a game token (S5)", async () => {
     await expect(new Client(GAME_SERVER_WS).joinOrCreate(ARENA_ROOM, arenaJoinOptions())).rejects.toMatchObject({ code: GAME_TOKEN_REJECTED_CODE });
   });
@@ -165,8 +197,8 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
     const { roomCode } = await stateOf(a);
     const friend = await clientOf("b");
     const lookUp = async () => (await fetch(`${GAME_SERVER_HTTP}/api/rooms/${roomCode}`, { headers: { authorization: `Bearer ${friend.auth.token}` } })).json();
-    const { roomId } = roomLookupResponseSchema.parse(await lookUp());
-    expect(roomId).toBe(a.roomId);
+    const { roomId, mode } = roomLookupResponseSchema.parse(await lookUp());
+    expect({ roomId, mode }).toEqual({ roomId: a.roomId, mode: CORE_MODE });
     const b = await friend.joinById(roomId, privateJoinOptions(roomCode, "smg"));
     for (const room of [a, b]) room.onMessage(PING_MESSAGE, ({ id }: { id: number }) => room.send(PONG_MESSAGE, { id }));
     const closed = Promise.all([a, b].map((room) => new Promise<number>((resolve) => room.onLeave((code) => resolve(code)))));

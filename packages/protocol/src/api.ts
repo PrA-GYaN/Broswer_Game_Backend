@@ -2,7 +2,7 @@
  * The game server's HTTP API (S5), apart from /api/auth/*, which is Better Auth's.
  *
  *   POST /api/game-token        session → { token, expiresAt }
- *   GET  /api/rooms/:code       game token (Authorization: Bearer) → { roomId }
+ *   GET  /api/rooms/:code       game token (Authorization: Bearer) → { roomId, mode }
  *
  * Open to everyone (S6). A parameter that isn't valid, or isn't known, is refused.
  *
@@ -52,7 +52,8 @@ export const gameTokenResponseSchema = z.object({
 });
 export type GameTokenResponse = z.infer<typeof gameTokenResponseSchema>;
 
-export const roomLookupResponseSchema = z.object({ roomId: z.string() });
+/** `mode` says what the room plays, so that the right game and weapons can be shown before joining. */
+export const roomLookupResponseSchema = z.object({ roomId: z.string(), mode: gameModeSchema });
 export type RoomLookupResponse = z.infer<typeof roomLookupResponseSchema>;
 
 // --- Read APIs (S6) -------------------------------------------------------------

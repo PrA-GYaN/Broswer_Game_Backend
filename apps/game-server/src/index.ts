@@ -43,7 +43,6 @@ log.info(
     interpDelayMs: env.INTERP_DELAY,
     signIn: ["guest", ...(env.GOOGLE_CLIENT_ID ? ["google"] : []), ...(env.GITHUB_CLIENT_ID ? ["github"] : [])],
     botDifficulty: env.BOT_DIFFICULTY,
-    fpsBotMatch: env.FPS_BOT_MATCH,
     gameTokenKid: env.GAME_TOKEN_KID,
     sentry: env.SENTRY_DSN ? "on" : "off",
   },

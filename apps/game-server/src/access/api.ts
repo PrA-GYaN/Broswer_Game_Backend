@@ -1,7 +1,7 @@
 /** The HTTP API next to Colyseus' own routes: sessions, game tokens, private room codes and the read APIs. Shapes: arena-protocol's api.ts. */
 import { matchMaker } from "@colyseus/core";
 import type { Ban } from "@arena/db";
-import { roomCodeSchema, type ApiErrorCode, type GameTokenResponse, type RoomLookupResponse } from "@pragyan0000/arena-protocol";
+import { modeOfRoom, roomCodeSchema, type ApiErrorCode, type GameTokenResponse, type RoomLookupResponse } from "@pragyan0000/arena-protocol";
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import express, { type Application, type Request, type Response } from "express";
 import { z } from "zod";
@@ -61,8 +61,9 @@ export function registerApi(app: Application, { auth, tokens, activeBan, limiter
     if (!code.success) return refuseCode("invalid");
     const found = await roomCodes.find(code.data);
     if (typeof found === "string") return refuseCode(found);
-    const status = await joinStatusOf(found.roomId);
-    return status === "open" ? send(res, { roomId: found.roomId } satisfies RoomLookupResponse) : refuseCode(status);
+    const [room] = await matchMaker.query({ roomId: found.roomId });
+    const status = room ? await joinStatusOf(room.roomId) : "closed";
+    return room && status === "open" ? send(res, { roomId: room.roomId, mode: modeOfRoom(room.name) } satisfies RoomLookupResponse) : refuseCode(status as Exclude<typeof status, "open">);
   }));
 
   registerReadApi(app, read);
@@ -75,7 +76,6 @@ export function registerApi(app: Application, { auth, tokens, activeBan, limiter
 }
 
 async function joinStatusOf(roomId: string): Promise<JoinStatus | "closed"> {
-  if ((await matchMaker.query({ roomId })).length === 0) return "closed";
   // The room may be on another server process, or go away while we ask.
   return matchMaker.remoteRoomCall<never>(roomId, "joinStatus" as never).catch(() => "closed") as Promise<JoinStatus | "closed">;
 }

@@ -21,7 +21,7 @@ export const ARENA_ROOM = "arena";
 /** Name of the same room when it is private: hosted with `create`, joined with `joinById`, never matched. */
 export const PRIVATE_ARENA_ROOM = "arena-private";
 
-/** Classic, the mode players get (SRS §3; sprint plan A-06). */
+/** Classic (SRS §3; sprint plan A-06). What players get by default is DEFAULT_MODE, in arena3d.ts. */
 export const CORE_MODE = "ffa";
 
 /** A mode identifier: lowercase letters, digits and dashes, starting with a letter. */
@@ -30,7 +30,7 @@ export type GameMode = z.infer<typeof gameModeSchema>;
 
 /**
  * The modes that ARENA_ROOM and PRIVATE_ARENA_ROOM play. They only run Classic, so
- * anything else is refused, first of all `fps`, the hidden 3D mode. Modes that start with
+ * anything else is refused, also `fps`, which has rooms of its own (arena3d.ts). Modes that start with
  * `e2e-` are Classic too: tests use them to keep to rooms of their own.
  */
 export const classicModeSchema = gameModeSchema.regex(new RegExp(`^(?:${CORE_MODE}|e2e-.+)$`), "This game mode does not exist.");

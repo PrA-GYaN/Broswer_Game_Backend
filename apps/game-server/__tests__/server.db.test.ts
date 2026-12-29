@@ -525,7 +525,7 @@ describe("live stats (API-05, API-06, R80-15-00)", () => {
     const read = async (path: string) => statsResponseSchema.parse((await call(path)).json);
     // Rooms of the tests before may still be closing.
     await expect.poll(() => read("/stats"), { timeout: 30_000, interval: 500 }).toEqual({ humans: 0, bots: 0, rooms: 0 });
-    // Without FPS_BOT_MATCH there is nothing of the 3D mode.
+    // Tick times only appear once a 3D match has been played.
     expect((await call("/stats")).json).toEqual({ humans: 0, bots: 0, rooms: 0 });
     await redis.del("stats:ccu");
     expect(await read("/api/stats")).toEqual({ humans: 0, bots: 0, rooms: 0 });
