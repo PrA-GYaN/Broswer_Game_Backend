@@ -89,7 +89,7 @@ export function finishReload(player: PlayerState, tick: number): PlayerState {
 }
 
 /** What recoil adds to the spread of a shot at `tick`, in radians. It wears off from the last shot on. */
-export function recoilAt(gun: GunProfile, player: Pick<PlayerState, "recoil" | "fireReadyAt">, tick: number): number {
+export function recoilAt(gun: Pick<GunProfile, "recoil" | "maxRecoil" | "recoilRecovery" | "fireIntervalTicks">, player: Pick<PlayerState, "recoil" | "fireReadyAt">, tick: number): number {
   if (player.fireReadyAt === 0) return 0; // no shot yet
   const lastShotAt = player.fireReadyAt - gun.fireIntervalTicks;
   return Math.min(gun.maxRecoil, Math.max(0, player.recoil + gun.recoil - gun.recoilRecovery * (tick - lastShotAt)));

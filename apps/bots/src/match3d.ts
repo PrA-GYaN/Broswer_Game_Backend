@@ -4,8 +4,9 @@ import {
   ACTION_FIRE,
   ACTION_RELOAD,
   ARENA_3D,
+  type Map3d,
+  type World3d,
   addPlayer3d,
-  advanceGuns3d,
   checkMatchEnd,
   createState3d,
   createWorld3d,
@@ -14,21 +15,33 @@ import {
   startMatch3d,
   stepWithActions3d,
   updateMatch3d,
-  type BulletEnd3d,
   type GameState3d,
   type GunId,
   type PlayerInput3d,
+  type Shot3d,
 } from "@pragyan0000/arena-game-core";
-import type { MatchReport, Performance } from "./balance.js";
+import type { Performance } from "./balance.js";
 
-const world = createWorld3d(ARENA_3D);
-let nav: NavMap | undefined;
+const prepared = new Map<string, { readonly world: World3d; readonly nav: NavMap }>();
+/** A map ready to play on. Working out the ways of a large one takes a while, so it is done once. */
+function prepare(map: Map3d): { readonly world: World3d; readonly nav: NavMap } {
+  let ready = prepared.get(map.id);
+  if (!ready) {
+    const world = createWorld3d(map);
+    prepared.set(map.id, (ready = { world, nav: new NavMap(world) }));
+  }
+  return ready;
+}
 
-export type MatchReport3d = Omit<MatchReport, "state"> & { readonly state: GameState3d };
+export interface MatchReport3d {
+  readonly state: GameState3d;
+  /** `spawn` is where they started, as a place in the map's list. */
+  readonly players: ReadonlyArray<Performance & { readonly spawn: number }>;
+}
 
 /** Plays one match to its end, with one bot for each gun in the list. `watch` sees every tick. */
-export function playMatch3d(seed: number, weapons: readonly GunId[], difficulty: BotDifficulty, watch?: (state: GameState3d, ended: readonly BulletEnd3d[]) => void): MatchReport3d {
-  nav ??= new NavMap(world);
+export function playMatch3d(seed: number, weapons: readonly GunId[], difficulty: BotDifficulty, watch?: (state: GameState3d, shots: readonly Shot3d[]) => void, map: Map3d = ARENA_3D): MatchReport3d {
+  const { world, nav } = prepare(map);
   let state = createState3d(seed);
   const memories = new Map<string, BotMemory3d>();
   const counts = new Map<string, { shots: number; reloads: number; hits: number; refused: number }>();
@@ -38,7 +51,7 @@ export function playMatch3d(seed: number, weapons: readonly GunId[], difficulty:
     memories.set(id, createBotMemory3d(id, seed, difficulty));
     counts.set(id, { shots: 0, reloads: 0, hits: 0, refused: 0 });
   });
-  let peakBullets = 0;
+  const spawnOf = new Map(state.players.map((p) => [p.id, map.spawns.findIndex((s) => Math.abs(s.x - p.x) + Math.abs(s.z - p.z) < 1)]));
   state = startMatch3d(world, state);
   while (!state.match!.end) {
     const inputs = new Map<string, PlayerInput3d>();
@@ -47,23 +60,24 @@ export function playMatch3d(seed: number, weapons: readonly GunId[], difficulty:
       memories.set(id, next);
       if (input) inputs.set(id, input);
     }
-    const before = state.players;
     const { state: moved, actions } = stepWithActions3d(world, state, inputs);
-    const flown = advanceGuns3d(world, moved, before);
-    state = flown.state;
+    state = moved;
+    const shots: Shot3d[] = [];
     for (const [id, result] of actions) {
       const count = counts.get(id)!;
       if (result.onCooldown || result.whileDead) count.refused++;
       if (result.accepted & ACTION_RELOAD || (result.accepted & ACTION_FIRE && moved.players.find((p) => p.id === id)!.ammo === 0)) count.reloads++;
       if (!(result.accepted & ACTION_FIRE)) continue;
       count.shots++;
-      state = shoot3d(world, state, id).state;
+      const fired = shoot3d(world, state, id);
+      state = fired.state;
+      if (!fired.shot) continue; // killed in this very tick
+      shots.push(fired.shot);
+      count.hits += fired.shot.ends.filter((end) => end.targetId !== null).length;
     }
-    for (const { shooterId, targetId } of flown.ended) if (targetId !== null) counts.get(shooterId)!.hits++;
-    peakBullets = Math.max(peakBullets, state.guns.bullets.length);
     state = checkMatchEnd(updateMatch3d(world, state));
-    watch?.(state, flown.ended);
+    watch?.(state, shots);
   }
-  const players = standings(state).map((standing): Performance => ({ ...standing, ...counts.get(standing.id)!, weapon: weapons[Number(standing.id.slice(4)) - 1]! }));
-  return { state, players, peakBullets };
+  const players = standings(state).map((standing) => ({ ...standing, ...counts.get(standing.id)!, spawn: spawnOf.get(standing.id)!, weapon: weapons[Number(standing.id.slice(4)) - 1]! }));
+  return { state, players };
 }

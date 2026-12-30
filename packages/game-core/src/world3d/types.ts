@@ -1,6 +1,7 @@
 import type { GunId } from "../constants.js";
 import type { RngState } from "../rng.js";
 import type { MatchState, PickupKind, PlayerId } from "../types.js";
+import type { DoorState } from "./doors.js";
 
 export interface Vec3 {
   readonly x: number;
@@ -31,27 +32,30 @@ export interface Body extends Vec3 {
   readonly grounded: boolean;
 }
 
-export interface Bullet3d extends Vec3 {
+export type BodyPart = "head" | "body" | "legs";
+
+/** Where one pellet of a shot ended, and what it did. */
+export interface ShotEnd3d extends Vec3 {
+  /** `none`: it left the map. */
+  readonly hit: "player" | "solid" | "none";
+  /** Where it went into thin wood on the way, if it did. */
+  readonly through: Vec3 | null;
+  readonly targetId: PlayerId | null;
+  readonly part: BodyPart | null;
+  /** HP it takes from the target. */
+  readonly damage: number;
+}
+
+/** A shot. It is over in the tick it is fired. */
+export interface Shot3d {
   /** Unique within the game, and higher for a later one. */
   readonly id: number;
   readonly shooterId: PlayerId;
   readonly weapon: GunId;
-  /** How far it flies in the next tick. */
-  readonly vx: number;
-  readonly vy: number;
-  readonly vz: number;
-  /** Length of its path so far. */
-  readonly travelled: number;
-}
-
-/** The end of a bullet, and where it was then. */
-export interface BulletEnd3d extends Vec3 {
-  readonly id: number;
-  readonly shooterId: PlayerId;
-  readonly reason: "hit" | "wall" | "range";
-  /** Who it hit, if anybody, and the HP that takes. */
-  readonly targetId: PlayerId | null;
-  readonly damage: number;
+  /** The shooter's eye. */
+  readonly from: Vec3;
+  /** One for each pellet. */
+  readonly ends: readonly ShotEnd3d[];
 }
 
 /** A player of the 3D mode. Health, ammo, reload and recoil mean the same as in Classic's PlayerState. */
@@ -66,6 +70,10 @@ export interface PlayerState3d extends Body {
   readonly recoil: number;
   /** First tick at which the next shot is accepted. */
   readonly fireReadyAt: number;
+  /** How unsteady they hold the gun: 1 when running at full speed or in the air, and 0 when standing still for a moment. */
+  readonly unrest: number;
+  /** The tick since which they look through the scope, or 0. */
+  readonly scopedSince: number;
   /** Ticks they have hung in the air because no input came, and not made up for yet (see MAX_AIR_DEBT). */
   readonly airDebt: number;
 }
@@ -96,10 +104,10 @@ export interface GameState3d {
   readonly players: readonly PlayerState3d[];
   /** Null until startMatch3d. */
   readonly match: MatchState3d | null;
-  readonly guns: {
-    /** Oldest first. */
-    readonly bullets: readonly Bullet3d[];
-    readonly nextBulletId: number;
+  /** In the order of the map's list. */
+  readonly doors: readonly DoorState[];
+  readonly shots: {
+    readonly nextId: number;
     /** For the spread only. */
     readonly rng: RngState;
   };

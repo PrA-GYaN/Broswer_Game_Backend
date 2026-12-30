@@ -118,7 +118,7 @@ describe("ping and pong (S2-T06)", () => {
 
 describe("arena join options (S1-T10, S1-T13)", () => {
   it("carries this client's PROTOCOL_VERSION and the mode", () => {
-    expect(PROTOCOL_VERSION).toBe(7);
+    expect(PROTOCOL_VERSION).toBe(8);
     expect(arenaJoinOptions()).toEqual({ protocolVersion: PROTOCOL_VERSION, mode: CORE_MODE });
     expect(arenaJoinOptions("duel")).toEqual({ protocolVersion: PROTOCOL_VERSION, mode: "duel" });
     expect(arenaJoinOptionsSchema.safeParse(arenaJoinOptions()).success).toBe(true);
@@ -142,9 +142,9 @@ describe("arena join options (S1-T10, S1-T13)", () => {
   });
 
   it("tells an outdated client to refresh", () => {
-    expect(protocolMismatchMessage(0)).toMatch(/protocol 0, server 7.*refresh the page/);
+    expect(protocolMismatchMessage(0)).toMatch(/protocol 0, server 8.*refresh the page/);
     // Anything but a number is not echoed back.
-    expect(protocolMismatchMessage("x".repeat(10_000))).toMatch(/^This game client is out of date \(no protocol version, server 7\)/);
+    expect(protocolMismatchMessage("x".repeat(10_000))).toMatch(/^This game client is out of date \(no protocol version, server 8\)/);
     expect(protocolMismatchMessage(undefined)).toMatch(/no protocol version/);
   });
 });

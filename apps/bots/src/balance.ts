@@ -7,6 +7,7 @@ import { BOT_DIFFICULTIES, createBotMemory, decide, type BotDifficulty, type Bot
 import {
   ACTION_FIRE,
   LASER_DAMAGE,
+  ARENA_3D,
   GUNS_3D,
   WEAPON_IDS,
   addPlayer,
@@ -26,6 +27,7 @@ import {
   type GameState,
   type GunId,
   type PlayerInput,
+  type Map3d,
   type Standing,
   type WeaponId,
 } from "@pragyan0000/arena-game-core";
@@ -132,9 +134,11 @@ export interface BalanceOptions {
   /** Bots per match, 5 to 8: with fewer, not every weapon is in every match. */
   readonly players: number;
   readonly difficulty: BotDifficultyName;
+  /** For the 3D mode. */
+  readonly map?: Map3d;
 }
 export const BALANCE_DEFAULTS: BalanceOptions = { mode: "ffa", matches: 1000, seed: 1, players: 6, difficulty: "normal" };
-/** No weapon may win more than this many times its fair share (S7 AC7, provisional: Q-20). */
+/** No weapon, and no spawn point of a 3D map, may win more than this many times its fair share (S7 AC7, provisional: Q-20). */
 export const MAX_FAIR_SHARE = 1.5;
 
 export interface WeaponReport {
@@ -153,9 +157,18 @@ export interface WeaponReport {
   readonly hitsPerShot: number;
   readonly reloadsPerMatch: number;
 }
+export interface SpawnReport {
+  /** Its place in the map's list. */
+  readonly spawn: number;
+  readonly seats: number;
+  readonly wins: number;
+  readonly fairShare: number;
+}
 export interface BalanceReport {
   readonly options: BalanceOptions;
   readonly weapons: readonly WeaponReport[];
+  /** Empty for Classic, where players start at random places. */
+  readonly spawns: readonly SpawnReport[];
   readonly refused: number;
   readonly peakBullets: number;
   readonly meanSeconds: number;
@@ -170,19 +183,26 @@ export function mixedWeapons<W extends WeaponId>(match: number, players: number,
 export function runBalance(options: BalanceOptions): BalanceReport {
   const difficulty = BOT_DIFFICULTIES[options.difficulty];
   const totals = new Map(WEAPONS_OF[options.mode].map((weapon) => [weapon, { seats: 0, wins: 0, eliminations: 0, damage: 0, shots: 0, hits: 0, reloads: 0 }]));
+  const map = options.map ?? ARENA_3D;
+  const spawns = options.mode === "fps" ? map.spawns.map((_, spawn) => ({ spawn, seats: 0, wins: 0 })) : [];
   let refused = 0;
   let peakBullets = 0;
   let ticks = 0;
   for (let match = 0; match < options.matches; match++) {
     const seed = options.seed + match;
-    const report = options.mode === "fps" ? playMatch3d(seed, mixedWeapons(match, options.players, WEAPONS_OF.fps as readonly GunId[]), difficulty) : playMatch(seed, mixedWeapons(match, options.players, WEAPON_IDS), difficulty);
-    peakBullets = Math.max(peakBullets, report.peakBullets);
+    const report = options.mode === "fps" ? playMatch3d(seed, mixedWeapons(match, options.players, WEAPONS_OF.fps as readonly GunId[]), difficulty, undefined, map) : playMatch(seed, mixedWeapons(match, options.players, WEAPON_IDS), difficulty);
+    if ("peakBullets" in report) peakBullets = Math.max(peakBullets, report.peakBullets);
     ticks += report.state.match!.end!.tick;
     const winners = report.players.filter((p) => p.placement === 1).length;
     for (const p of report.players) {
       const total = totals.get(p.weapon)!;
       total.seats++;
       if (p.placement === 1) total.wins += 1 / winners;
+      if ("spawn" in p) {
+        const start = spawns[p.spawn]!;
+        start.seats++;
+        if (p.placement === 1) start.wins += 1 / winners;
+      }
       total.eliminations += p.eliminations;
       total.damage += p.damageDealt;
       total.shots += p.shots;
@@ -203,5 +223,6 @@ export function runBalance(options: BalanceOptions): BalanceReport {
     hitsPerShot: t.hits / t.shots,
     reloadsPerMatch: t.reloads / t.seats,
   }));
-  return { options, weapons, refused, peakBullets, meanSeconds: ticks / options.matches / 30, balanced: weapons.every((w) => w.fairShare <= MAX_FAIR_SHARE) };
+  const starts = spawns.map((s): SpawnReport => ({ ...s, fairShare: s.seats === 0 ? 0 : (s.wins / s.seats) * options.players }));
+  return { options, weapons, spawns: starts, refused, peakBullets, meanSeconds: ticks / options.matches / 30, balanced: [...weapons, ...starts].every((w) => w.fairShare <= MAX_FAIR_SHARE) };
 }

@@ -3,18 +3,20 @@ import {
   ACTION_FIRE,
   ACTION_JUMP,
   ACTION_RELOAD,
+  ACTION_SCOPE,
+  ACTION_USE,
   ARENA_3D,
-  GUNS_3D,
+  CITADEL,
   MAX_HP,
   ZONE_SHRINK_INTERVAL_TICKS,
   addPlayer3d,
-  advanceGuns3d,
   createState3d,
   createWorld3d,
   moveBody,
   shoot3d,
   spawnBody,
   startMatch3d,
+  stepWithActions3d,
   updateMatch3d,
   type Body,
   type GameState3d,
@@ -29,7 +31,7 @@ import { BOT_DIFFICULTIES, NavMap, createBotMemory3d, decide3d, type BotDifficul
 const world = createWorld3d(ARENA_3D);
 const nav = new NavMap(world);
 /** No error and no delay, so a test sees only the rule it is about. */
-const EXACT: BotDifficulty = { reactionTicks: [6, 6], aimError: 0, fireDelayTicks: 0, dodgeChance: 0, healthSeekHp: 50 };
+const EXACT: BotDifficulty = { reactionTicks: [6, 6], aimError: 0, aimError3d: 0, recoilControl: 1, fireDelayTicks: 0, dodgeChance: 0, healthSeekHp: 50 };
 
 function scene(places: Record<string, Partial<PlayerState3d>>, tick = 0): GameState3d {
   let state = createState3d(1);
@@ -53,6 +55,15 @@ describe("the map as bots know it", () => {
     let missing = 0;
     for (let to = 0; to < nav.places.length; to++) for (let from = 0; from < nav.places.length; from++) if (from !== to && !nav.next(from, to)) missing++;
     expect(missing).toBe(0);
+  });
+
+  it("can be kept as JSON, so that a server needn't work it out again (S10-T03)", () => {
+    const kept = new NavMap(world, JSON.parse(JSON.stringify(nav.data())) as ReturnType<NavMap["data"]>);
+    expect([kept.places, kept.links, kept.raised]).toEqual([nav.places, nav.links, nav.raised]);
+    for (let i = 0; i < nav.places.length; i += 7) {
+      expect(kept.next(i, 0)).toEqual(nav.next(i, 0));
+      expect(kept.placeAt(nav.places[i]!)).toBe(nav.placeAt(nav.places[i]!));
+    }
   });
 
   it("covers every spot a pickup could lie on", () => {
@@ -89,6 +100,47 @@ describe("the map as bots know it", () => {
   });
 });
 
+describe("Citadel as bots know it (S10 AC6)", () => {
+  const citadel = createWorld3d(CITADEL);
+  const ways = new NavMap(citadel);
+
+  it("has the raised spots, every pickup place, and a way from everywhere to the court and back", () => {
+    const heights = new Set(ways.places.map((p) => Math.round(p.y)));
+    for (const height of [0, 50, 100]) expect(heights).toContain(height);
+    const court = ways.placeAt({ x: 1500, y: 50, z: 1200 });
+    ways.places.forEach((place, i) => {
+      if (i !== court && !(ways.next(i, court) && ways.next(court, i))) throw new Error(`cut off: ${JSON.stringify(place)}`);
+    });
+    for (const at of CITADEL.pickupPlaces!) {
+      const place = ways.places[ways.placeAt(at)]!;
+      expect(Math.hypot(place.x - at.x, place.z - at.z)).toBeLessThan(40);
+      expect(Math.abs(place.y - at.y)).toBeLessThan(20);
+    }
+  });
+
+  it("leads a body from each spawn point to every part without standing still for 3 s", { timeout: 60_000 }, () => {
+    const empty = startMatch3d(citadel, addPlayer3d(citadel, createState3d(1), "bot", "pistol"));
+    let arrived = 0;
+    for (let to = 0; to < ways.places.length; to += 31) {
+      const target = ways.places[to]!;
+      let body: Body = spawnBody(citadel, "bot", to);
+      let memory = createBotMemory3d("bot", to, { ...EXACT, healthSeekHp: MAX_HP + 1 });
+      let still = 0;
+      for (let t = 0; Math.hypot(body.x - target.x, body.y - target.y, body.z - target.z) > 10; t++) {
+        const match = { ...empty.match!, startTick: t, zone: { ...empty.match!.zone, radius: 9_000 }, pickups: [{ id: 1, kind: "health" as const, ...target }] };
+        const [input, next] = decide3d(citadel, ways, { ...empty, tick: t, match, players: [{ ...empty.players[0]!, ...body }] }, memory);
+        memory = next;
+        const moved = moveBody(citadel, body, input!);
+        still = Math.hypot(moved.x - body.x, moved.z - body.z) < 1 ? still + 1 : 0;
+        body = moved;
+        if (t > 900 || still > 90) throw new Error(`stuck at ${JSON.stringify(body)} on the way to ${JSON.stringify(target)}`);
+      }
+      arrived++;
+    }
+    expect(arrived).toBeGreaterThan(100);
+  });
+});
+
 describe("a 3D bot", () => {
   it("is pure, and has nothing to say once it is dead or gone", () => {
     const state = scene({ bot: { x: 100, z: 1150 }, foe: { x: 400, z: 1150 } });
@@ -111,23 +163,74 @@ describe("a 3D bot", () => {
     expect(Math.hypot(hidden.move.x, hidden.move.z)).toBeGreaterThan(0.5);
   });
 
-  it.each([["pistol", 300], ["smg", 280], ["sniper", 900]] as const)("allows for the drop: a perfect bot hits with the %s from %d away (S8 AC1)", (weapon, away) => {
-    const state = scene({ bot: { x: 100, z: 1150, weapon }, foe: { x: 100 + away, z: 1150 } });
-    const input = settled(state);
-    expect(input.actions & ACTION_FIRE).toBe(ACTION_FIRE);
-    // The eyes are above the middle of the target, so it looks down, but less than straight at it.
-    expect(input.pitch).toBeGreaterThan(Math.atan2(-35, away));
-    const { spread } = GUNS_3D[weapon];
-    let hits = 0;
-    for (let seed = 0; seed < 40; seed++) {
-      let shot = shoot3d(world, { ...state, guns: { ...state.guns, rng: { seed } } }, "bot", 0, input).state;
-      while (shot.guns.bullets.length > 0) {
-        const flown = advanceGuns3d(world, shot, shot.players);
-        shot = flown.state;
-        if (flown.ended[0]?.targetId === "foe") hits++;
-      }
+  /** Lets a bot without errors fight somebody who stands still, by the game's rules, for so many shots. */
+  function duel(weapon: GunId, away: number, shots: number) {
+    let state = scene({ bot: { x: 100, z: 1150, weapon }, foe: { x: 100 + away, z: 1150 } });
+    let memory = createBotMemory3d("bot", 1, EXACT);
+    const fired: Array<{ hits: number; unrest: number; scoped: boolean }> = [];
+    for (let t = 0; fired.length < shots; t++) {
+      if (t > 900) throw new Error("it never shot");
+      state = { ...state, players: state.players.map((p) => (p.id === "foe" ? { ...p, hp: 1000 } : p)) };
+      const [input, next] = decide3d(world, nav, state, memory);
+      memory = next;
+      const { state: moved, actions } = stepWithActions3d(world, state, new Map([["bot", input!]]));
+      expect(actions.get("bot")!.onCooldown).toBe(0);
+      state = moved;
+      if (!(actions.get("bot")!.accepted & ACTION_FIRE)) continue;
+      const result = shoot3d(world, state, "bot", input);
+      fired.push({ hits: result.shot!.ends.filter((e) => e.targetId === "foe").length, unrest: state.players.find((p) => p.id === "bot")!.unrest, scoped: (input!.actions & ACTION_SCOPE) !== 0 });
+      state = result.state;
     }
-    expect(hits / 40).toBeGreaterThan(spread > 0.03 ? 0.6 : 0.95);
+    return fired;
+  }
+
+  it.each([["pistol", 1200], ["smg", 700], ["sniper", 1300]] as const)("without errors hits with the %s from %d away, standing still for each shot (S10-T11)", (weapon, away) => {
+    const shots = duel(weapon, away, 4);
+    expect(shots.filter((s) => s.hits > 0).length).toBeGreaterThanOrEqual(3);
+    for (const shot of shots) expect(shot).toMatchObject({ unrest: 0, scoped: weapon === "sniper" });
+  });
+
+  it("shoots the smg and the shotgun on the move up close", () => {
+    for (const weapon of ["smg", "shotgun"] as const) expect(duel(weapon, 250, 6).some((s) => s.unrest > 0 && s.hits > 0)).toBe(true);
+  });
+
+  it("opens a closed door on its way, and only then (S10-T11)", () => {
+    const citadel = createWorld3d(CITADEL);
+    const ways = new NavMap(citadel);
+    const journey = (open: boolean) => {
+      let state = startMatch3d(citadel, addPlayer3d(citadel, createState3d(1), "bot", "pistol"));
+      const goal = { x: 1100, y: 0, z: 970 };
+      state = { ...state, doors: state.doors.map((d) => ({ ...d, open })), players: state.players.map((p) => ({ ...p, x: 700, y: 1 / 32, z: 970, hp: 10 })), match: { ...state.match!, pickups: [{ id: 1, kind: "health", ...goal }] } };
+      let memory = createBotMemory3d("bot", 1, EXACT);
+      let uses = 0;
+      while (Math.hypot(state.players[0]!.x - goal.x, state.players[0]!.z - goal.z) > 40) {
+        if (state.tick > 200) throw new Error(`stuck at ${JSON.stringify(state.players[0])}`);
+        const [input, next] = decide3d(citadel, ways, state, memory);
+        memory = next;
+        if (input!.actions & ACTION_USE) uses++;
+        state = stepWithActions3d(citadel, state, new Map([["bot", input!]])).state;
+      }
+      return { uses, open: state.doors[0]!.open };
+    };
+    expect(journey(false)).toEqual({ uses: 1, open: true });
+    expect(journey(true)).toEqual({ uses: 0, open: true });
+  });
+
+  it("with a sniper looks around from a raised spot, and goes on after a while (S10-T11)", () => {
+    // The foe stands behind the walls of the other half.
+    let state = scene({ bot: { x: 100, z: 1150, weapon: "sniper" }, foe: { x: 1500, z: 100 } });
+    let memory = createBotMemory3d("bot", 1, EXACT);
+    let [up, last] = [0, 0];
+    for (let t = 0; t < 600; t++) {
+      const [input, next] = decide3d(world, nav, { ...state, match: { ...state.match!, startTick: state.tick } }, memory);
+      memory = next;
+      state = stepWithActions3d(world, state, new Map([["bot", input!]])).state;
+      const { y, grounded } = state.players.find((p) => p.id === "bot")!;
+      if (grounded && y > 90) [up, last] = [up + 1, t];
+    }
+    expect(up).toBeGreaterThan(30);
+    expect(last - up).toBeLessThan(600);
+    expect(memory.perch).toBeUndefined();
   });
 
   it("aims ahead of somebody who runs", () => {

@@ -35,7 +35,7 @@ import { BOT_DIFFICULTIES, TACTICS, createBotMemory, decide, type BotDifficulty,
 const CENTRE = { x: ARENA_MAP.width / 2, y: ARENA_MAP.height / 2 };
 const { easy, normal, hard } = BOT_DIFFICULTIES;
 /** No error and no delay, so a test sees only the rule it is about. */
-const EXACT: BotDifficulty = { reactionTicks: [6, 6], aimError: 0, fireDelayTicks: 0, dodgeChance: 0, healthSeekHp: 50 };
+const EXACT: BotDifficulty = { reactionTicks: [6, 6], aimError: 0, aimError3d: 0, recoilControl: 1, fireDelayTicks: 0, dodgeChance: 0, healthSeekHp: 50 };
 
 type Place = Partial<PlayerState> & { x: number; y: number };
 /** A match with players at the given places and no pickups. */

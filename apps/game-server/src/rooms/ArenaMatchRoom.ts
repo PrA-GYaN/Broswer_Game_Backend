@@ -24,6 +24,7 @@ import {
   damagePlayer,
   fireGun,
   hitboxOf,
+  type Hitbox,
   idleTick,
   nextZoneShrink,
   removePlayer,
@@ -76,7 +77,7 @@ export class ArenaMatchRoom extends MatchRoom<ArenaState, GameState, InputMsg> {
   protected override readonly weapons = { schema: weaponSchema.default(DEFAULT_WEAPON), forBots: WEAPON_IDS };
   protected override readonly inputSchema = inputMsgSchema;
 
-  readonly #history = new PositionHistory();
+  readonly #history = new PositionHistory<readonly Hitbox[]>();
   /** The players at the end of the last tick: where they were when the bullets of this tick set off. */
   #before: GameState["players"] = [];
   /** The bullets that started and ended in this tick, for the clients. */
@@ -157,7 +158,7 @@ export class ArenaMatchRoom extends MatchRoom<ArenaState, GameState, InputMsg> {
     if (shooter.weapon !== "laser") return this.#apply(fireGun(this.sim, shooterId, aim, headStartTicks(this.smoothedRtt(shooterId))));
     const rewind = rewindTicks(tick, viewTick, this.smoothedRtt(shooterId), this.settings.interpDelayMs);
     // The current tick is recorded in step 7, so for no rewind the live positions are used.
-    const hitboxes = rewind === 0 ? players.map(hitboxOf) : this.#history.at(tick - rewind);
+    const hitboxes = rewind === 0 ? players.map(hitboxOf) : (this.#history.at(tick - rewind) ?? []);
     // Only players who are alive now can be hit, or be in the way.
     const targets = hitboxes.filter(({ id }) => id !== shooterId && players.some((p) => p.id === id && p.alive));
     const hit = castLaser(shooter, aim, targets);

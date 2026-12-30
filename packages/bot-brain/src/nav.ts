@@ -14,6 +14,10 @@ const MAX_STEP_TICKS = 30;
 const JUMP_COST = 6;
 /** Two arrivals this close in height are the same place. */
 const SAME_HEIGHT = 8;
+/** Higher than a crate. */
+const RAISED = 90;
+/** Longer than any list of links: at most a few for each of the 8 neighbours. */
+const NO_LINK = 255;
 const NEIGHBOURS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const;
 
 export interface Link {
@@ -22,23 +26,53 @@ export interface Link {
   readonly cost: number;
 }
 
+/** Every link into place `p` is at `start[p]` up to `start[p + 1]`: where it comes from, its number there, and its cost. */
+interface Incoming {
+  readonly start: Int32Array;
+  readonly from: Int32Array;
+  readonly index: Uint8Array;
+  readonly cost: Uint8Array;
+}
+
+const UNREACHED = 0x7fffffff;
+
+/** What a NavMap has worked out about its map, to be kept as JSON. */
+export interface NavData {
+  /** x, y and z of each place, one after the other. */
+  readonly places: readonly number[];
+  /** For each place `to`, `jump` (0 or 1) and `cost` of each link, one after the other. */
+  readonly links: ReadonlyArray<readonly number[]>;
+}
+
 /** Everywhere a bot can stand, and how to get from place to place. */
 export class NavMap {
   readonly places: Vec3[] = [];
   readonly links: Link[][] = [];
   /** The middle of the map, where the zone closes in. */
   readonly centre: { readonly x: number; readonly z: number };
+  /** The places from which a bot looks over crates and low walls. */
+  readonly raised: number[] = [];
   readonly #columns: number;
   readonly #rows: number;
   /** The places above each other in one cell of the grid. */
   readonly #cells = new Map<number, number[]>();
-  /** The next link from every place, by destination. Only a memory of what routesTo has worked out. */
-  readonly #routes = new Map<number, ReadonlyArray<Link | undefined>>();
+  /**
+   * By destination: which of its links to take from every place, or NO_LINK. Only a memory of
+   * what routesTo has worked out. One byte each, as a large map has thousands of places.
+   */
+  readonly #routes = new Map<number, Uint8Array>();
 
-  constructor(world: World3d) {
+  /** Works out the ways of the map, unless `known` has them from an earlier `data()` for the same map and rules. */
+  constructor(world: World3d, known?: NavData) {
     this.centre = { x: world.map.width / 2, z: world.map.depth / 2 };
     this.#columns = Math.floor(world.map.width / CELL);
     this.#rows = Math.floor(world.map.depth / CELL);
+    if (known) this.#restore(known);
+    else this.#explore(world);
+    this.places.forEach(({ y }, i) => y > RAISED && this.raised.push(i));
+  }
+
+  #explore(world: World3d): void {
     const bodies: Body[] = [];
     const placeOf = (cell: number, body: Body): number => {
       const here = this.#cells.get(cell) ?? [];
@@ -77,6 +111,19 @@ export class NavMap {
     }
   }
 
+  data(): NavData {
+    return { places: this.places.flatMap(({ x, y, z }) => [x, y, z]), links: this.links.map((links) => links.flatMap(({ to, jump, cost }) => [to, jump ? 1 : 0, cost])) };
+  }
+
+  #restore({ places, links }: NavData): void {
+    for (let i = 0; i < places.length; i += 3) {
+      const [x, y, z] = [places[i]!, places[i + 1]!, places[i + 2]!];
+      const cell = this.#cellAt(x, z);
+      this.#cells.set(cell, [...(this.#cells.get(cell) ?? []), this.places.push({ x, y, z }) - 1]);
+    }
+    for (const flat of links) this.links.push(Array.from({ length: flat.length / 3 }, (_, i) => ({ to: flat[3 * i]!, jump: flat[3 * i + 1] === 1, cost: flat[3 * i + 2]! })));
+  }
+
   /** The place somebody at `at` is at, or nearest to. */
   placeAt(at: Vec3): number {
     const cell = this.#cellAt(at.x, at.z);
@@ -94,37 +141,56 @@ export class NavMap {
   next(from: number, to: number): Link | undefined {
     let routes = this.#routes.get(to);
     if (!routes) this.#routes.set(to, (routes = this.#routesTo(to)));
-    return routes[from];
+    return this.links[from]![routes[from]!];
   }
 
   /** Dijkstra's algorithm backwards from the destination. Costs are small whole numbers, so a list per cost will do. */
-  #routesTo(to: number): Array<Link | undefined> {
-    const best = new Array<number>(this.places.length).fill(Infinity);
-    const routes = new Array<Link | undefined>(this.places.length).fill(undefined);
+  #routesTo(to: number): Uint8Array {
+    const { start, from, index, cost } = this.#incoming;
+    const best = new Int32Array(this.places.length).fill(UNREACHED);
+    const routes = new Uint8Array(this.places.length).fill(NO_LINK);
     best[to] = 0;
-    const byCost: number[][] = [[to]];
-    for (let cost = 0; cost < byCost.length; cost++) {
-      for (const place of byCost[cost] ?? []) {
-        if (best[place] !== cost) continue;
-        for (const { from, link } of this.#incoming[place]!) {
-          const total = cost + link.cost;
-          if (total >= best[from]!) continue;
-          best[from] = total;
-          routes[from] = link;
-          (byCost[total] ??= []).push(from);
+    const byCost: Array<number[] | undefined> = [[to]];
+    for (let sum = 0; sum < byCost.length; sum++) {
+      const places = byCost[sum];
+      if (!places) continue;
+      for (const place of places) {
+        if (best[place] !== sum) continue;
+        for (let i = start[place]!; i < start[place + 1]!; i++) {
+          const total = sum + cost[i]!;
+          const before = from[i]!;
+          if (total >= best[before]!) continue;
+          best[before] = total;
+          routes[before] = index[i]!;
+          // No gaps: an array with holes is slow.
+          while (byCost.length <= total) byCost.push(undefined);
+          (byCost[total] ??= []).push(before);
         }
       }
+      byCost[sum] = undefined;
     }
     return routes;
   }
 
-  #reversed: Array<Array<{ readonly from: number; readonly link: Link }>> | undefined;
-  get #incoming(): Array<Array<{ readonly from: number; readonly link: Link }>> {
-    if (!this.#reversed) {
-      this.#reversed = this.places.map(() => []);
-      this.links.forEach((links, from) => links.forEach((link) => this.#reversed![link.to]!.push({ from, link })));
-    }
-    return this.#reversed;
+  #reversed: Incoming | undefined;
+  /** The links by where they lead, in the order of the places they come from. */
+  get #incoming(): Incoming {
+    if (this.#reversed) return this.#reversed;
+    const start = new Int32Array(this.places.length + 1);
+    for (const links of this.links) for (const { to } of links) start[to + 1]!++;
+    for (let i = 0; i < this.places.length; i++) start[i + 1]! += start[i]!;
+    const count = start[this.places.length]!;
+    const incoming = { start, from: new Int32Array(count), index: new Uint8Array(count), cost: new Uint8Array(count) };
+    const next = start.slice();
+    this.links.forEach((links, from) =>
+      links.forEach((link, index) => {
+        const i = next[link.to]!++;
+        incoming.from[i] = from;
+        incoming.index[i] = index;
+        incoming.cost[i] = link.cost;
+      }),
+    );
+    return (this.#reversed = incoming);
   }
 
   #nearestOf(places: Iterable<number>, { x, y, z }: Vec3): number | undefined {

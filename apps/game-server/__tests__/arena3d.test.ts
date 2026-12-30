@@ -1,20 +1,23 @@
 /** The room of the 3D mode without a network or a clock (S8-T08 to S8-T11). */
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Client } from "@colyseus/core";
 import type { MatchResult } from "@arena/db";
-import { ARENA_3D, EYE_HEIGHT, GUNS_3D, JUMP_SPEED, MAX_HP, PLAYER_SPEED } from "@pragyan0000/arena-game-core";
+import { ARENA_3D, CITADEL, DOOR_COOLDOWN_TICKS, EYE_HEIGHT, GUNS_3D, JUMP_SPEED, MAPS_3D, MAX_HP, PLAYER_SPEED, type Map3d } from "@pragyan0000/arena-game-core";
 import {
   Action,
   Action3d,
-  BULLET_END_MESSAGE,
-  BULLET_START_MESSAGE,
   FPS_MODE,
   INPUT_MESSAGE,
+  MAP_3D_IDS,
   MATCH_SUMMARY_MESSAGE,
+  SHOTS_MESSAGE,
   arena3dStateSchema,
-  bulletEnd3dMsgSchema,
-  bulletStart3dMsgSchema,
   matchSummarySchema,
+  shots3dMsgSchema,
   type Input3dMsg,
   type MatchPhase,
   type Weapon,
@@ -23,6 +26,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createLogger, setRootLogger } from "../src/logger.js";
 import { setResultSink } from "../src/results/sink.js";
 import { Arena3dRoom } from "../src/rooms/Arena3dRoom.js";
+import { PrivateArena3dRoom } from "../src/rooms/PrivateArena3dRoom.js";
+import { playable, saveWays, savedWays } from "../src/rooms/maps3d.js";
 import type { KickReason } from "../src/rooms/ArenaRoom.js";
 import { tickTimes3d } from "../src/stats/tickTimes.js";
 
@@ -37,11 +42,18 @@ class Simulated3dRoom extends Arena3dRoom {
   readonly rtt = new Map<string, number>();
   closed = false;
 
-  static start(bots = false): Simulated3dRoom {
+  /** Rooms draw their map; a test says which. */
+  map: Map3d = ARENA_3D;
+
+  static start(bots = false, map = ARENA_3D): Simulated3dRoom {
     const room = new Simulated3dRoom();
+    room.map = map;
     void room.onCreate({ mode: FPS_MODE });
     room.state.botsEnabled = bots;
     return room;
+  }
+  protected override pickMap(): Map3d {
+    return this.map;
   }
   override lock(): Promise<void> {
     return Promise.resolve();
@@ -70,9 +82,17 @@ class Simulated3dRoom extends Arena3dRoom {
       this.tick();
     }
   }
+  /** The shots sent so far, all of them valid messages. */
+  shotsOf(id: string) {
+    return this.sent.filter(([type]) => type === SHOTS_MESSAGE).flatMap(([, message]) => shots3dMsgSchema.parse(message)).filter((shot) => shot.shooterId === id);
+  }
   /** Puts a player somewhere, which nothing a client sends can do. */
   place(id: string, at: { x: number; y?: number; z: number }): void {
     this.sim = { ...this.sim, players: this.sim.players.map((p) => (p.id === id ? { ...p, y: 1 / 32, ...at } : p)) };
+  }
+  /** The room's seed is random, so a pickup can lie anywhere, also where it heals or reloads somebody in the middle of a test. */
+  removePickups(): void {
+    this.sim = { ...this.sim, match: { ...this.sim.match!, pickups: [], respawns: [] } };
   }
   join(sessionId: string, weapon?: Weapon) {
     const ref = Object.assign(new EventEmitter(), { readyState: 3, terminate: () => undefined });
@@ -86,7 +106,7 @@ class Simulated3dRoom extends Arena3dRoom {
       get state() {
         return room3d(client).state.players.get(sessionId)!;
       },
-      send: (extra: Partial<Input3dMsg> | Record<string, unknown> = {}) => this.messages[INPUT_MESSAGE](client, { seq: ++seq, move: { x: 0, z: 0 }, yaw: 0, pitch: 0, actions: 0, ...extra }),
+      send: (extra: Partial<Input3dMsg> | Record<string, unknown> = {}) => this.messages[INPUT_MESSAGE](client, { seq: ++seq, move: { x: 0, z: 0 }, yaw: 0, pitch: 0, actions: 0, viewTick: self.state.serverTick + 1, ...extra }),
     };
     function room3d(_: Client) {
       return self;
@@ -97,12 +117,13 @@ class Simulated3dRoom extends Arena3dRoom {
 let self: Simulated3dRoom;
 
 /** Two humans in a running match, 200 apart on open ground. */
-function duel(weapon: Weapon = "pistol") {
-  const room = (self = Simulated3dRoom.start());
+function duel(weapon: Weapon = "pistol", map = ARENA_3D) {
+  const room = (self = Simulated3dRoom.start(false, map));
   const [a, b] = [room.join("a", weapon), room.join("b", weapon)];
   room.runUntil("playing");
   room.place("a", { x: 100, z: 1150 });
   room.place("b", { x: 300, z: 1150 });
+  room.removePickups();
   return { room, a, b };
 }
 
@@ -156,47 +177,156 @@ describe("inputs", () => {
 });
 
 describe("shooting", () => {
-  it("tells everybody once where a bullet starts and once where it ends, and takes HP", () => {
-    const { room, a, b } = duel("sniper");
-    a.send({ yaw: 0, pitch: -0.15, actions: Action3d.FIRE });
-    room.runTicks(6);
-    const starts = room.sent.filter(([type]) => type === BULLET_START_MESSAGE).map(([, m]) => bulletStart3dMsgSchema.parse(m));
-    const ends = room.sent.filter(([type]) => type === BULLET_END_MESSAGE).map(([, m]) => bulletEnd3dMsgSchema.parse(m));
-    expect(starts).toHaveLength(1);
-    expect(starts[0]).toMatchObject([{ id: 1, shooterId: "a", weapon: "sniper", x: 100, z: 1150, headStart: 0 }]);
-    expect(starts[0]![0]!.y).toBeCloseTo(EYE_HEIGHT, 0);
-    expect(ends).toMatchObject([[{ id: 1, reason: "hit", targetId: "b" }]]);
-    expect(b.state.hp).toBe(MAX_HP - GUNS_3D.sniper.closeDamage);
-    expect(a.state.ammo).toBe(GUNS_3D.sniper.magazine - 1);
-  });
-
-  it("gives the head start of the measured delay, at most 3 ticks (S8-T09)", () => {
-    for (const [rtt, headStart] of [[70, 2], [400, 3]] as const) {
-      const { room, a } = duel("sniper");
-      room.rtt.set("a", rtt);
-      a.send({ yaw: 2, actions: Action3d.FIRE });
-      room.runTicks();
-      expect(room.sent.find(([type]) => type === BULLET_START_MESSAGE)![1]).toMatchObject([{ headStart }]);
-    }
+  it("tells everybody in one message where each pellet ended, in the tick of the shot, and takes HP", () => {
+    const { room, a, b } = duel("pistol");
+    a.send({ pitch: -0.15, actions: Action3d.FIRE });
+    room.runTicks();
+    expect(room.sent.filter(([type]) => type === SHOTS_MESSAGE)).toHaveLength(1);
+    const [shot] = room.shotsOf("a");
+    expect(shot).toMatchObject({ id: 1, tick: room.state.serverTick, weapon: "pistol", from: { x: 100, z: 1150 }, ends: [{ hit: "player", targetId: "b", part: "body", through: null }] });
+    expect(shot!.from.y).toBeCloseTo(EYE_HEIGHT, 0);
+    expect(b.state.hp).toBe(MAX_HP - 26);
+    expect(a.state.ammo).toBe(GUNS_3D.pistol.magazine - 1);
+    room.runTicks(5);
+    expect(room.sent.filter(([type]) => type === SHOTS_MESSAGE)).toHaveLength(1);
   });
 
   it("goes along the aim of the input that fired, also when another one follows in the same tick", () => {
-    const { room, a } = duel("sniper");
+    const { room, a, b } = duel("pistol");
     room.runTicks(3);
-    a.send({ yaw: 0, actions: Action3d.FIRE });
+    a.send({ yaw: 0, pitch: -0.15, actions: Action3d.FIRE });
     a.send({ yaw: 3 });
     room.runTicks();
-    const [, start] = room.sent.find(([type]) => type === BULLET_START_MESSAGE)!;
-    expect(bulletStart3dMsgSchema.parse(start)[0]!.vx).toBeGreaterThan(70);
+    expect(b.state.hp).toBeLessThan(MAX_HP);
     expect(a.state.yaw).toBe(3);
+  });
+
+  /** `b` has run along z for 20 ticks. Fires at where they were `ago` ticks before the shot, saying so or something else. */
+  function atRunner(ago: number, viewTick: (shotTick: number) => number, rtt: number | undefined) {
+    const { room, a, b } = duel("pistol");
+    if (rtt !== undefined) room.rtt.set("a", rtt);
+    room.place("b", { x: 340, z: 1150 }); // clear of the crate
+    const seen = new Map<number, number>();
+    for (let t = 0; t < 20; t++) {
+      b.send({ move: { x: 0, z: -1 } });
+      room.runTicks();
+      seen.set(room.state.serverTick, b.state.z);
+    }
+    const shotTick = room.state.serverTick + 1;
+    b.send({ move: { x: 0, z: -1 } });
+    a.send({ yaw: Math.atan2(seen.get(shotTick - ago)! - 1150, 240), pitch: -0.09, actions: Action3d.FIRE, viewTick: viewTick(shotTick) });
+    room.runTicks();
+    expect(room.kicks).toEqual([]);
+    return b.state.hp < MAX_HP;
+  }
+
+  it("hits a runner where the shooter saw them at 150 ms RTT, and not where they are now (S10 AC3)", () => {
+    // 75 ms on the way and 100 ms of interpolation are 5 ticks; with the way back 7.
+    for (const ago of [5, 7]) {
+      expect(atRunner(ago, (tick) => tick - ago, 150)).toBe(true);
+      expect(atRunner(ago, (tick) => tick, 150)).toBe(false);
+    }
+  });
+
+  it("cuts a viewTick beyond the limit back to it (S10 AC3)", () => {
+    // 9 ticks at 150 ms, and 5 before the first pong.
+    for (const [rtt, limit] of [[150, 9], [undefined, 5]] as const) {
+      expect(atRunner(limit, () => 0, rtt)).toBe(true);
+      expect(atRunner(limit + 3, () => 0, rtt)).toBe(false);
+      expect(atRunner(limit + 3, (tick) => tick - limit - 3, rtt)).toBe(false);
+    }
+    // From the future: now.
+    expect(atRunner(5, () => 0xffffffff, 150)).toBe(false);
+  });
+});
+
+describe("maps (S10-T04)", () => {
+  it("are drawn by the server, any of them, whatever a client asks for", () => {
+    class Drawing extends Arena3dRoom {
+      draw = () => this.pickMap({ map: "citadel-01" }).id;
+    }
+    const room = new Drawing();
+    const drawn = Array.from({ length: 400 }, room.draw);
+    for (const { id } of MAPS_3D) expect(drawn.filter((d) => d === id).length).toBeGreaterThan(400 / MAPS_3D.length / 2);
+    expect(MAP_3D_IDS).toEqual(MAPS_3D.map(({ id }) => id));
+  });
+
+  it("are picked by the host of a private room, or else drawn", () => {
+    class Hosting extends PrivateArena3dRoom {
+      picked = (options: unknown) => this.pickMap(options).id;
+    }
+    const room = new Hosting();
+    for (const { id } of MAPS_3D) expect(new Set(Array.from({ length: 50 }, () => room.picked({ map: id })))).toEqual(new Set([id]));
+    expect(new Set(Array.from({ length: 100 }, () => room.picked({}))).size).toBe(MAPS_3D.length);
+  });
+
+  it("have the bots' ways worked out by the build", () => {
+    const dir = mkdtempSync(join(tmpdir(), "nav-"));
+    const url = pathToFileURL(`${dir}/`);
+    expect(savedWays(CITADEL, url)).toBeUndefined();
+    saveWays(url);
+    for (const map of MAPS_3D) expect(savedWays(map, url)).toEqual(playable(map).nav.data());
+    rmSync(dir, { recursive: true });
+  });
+});
+
+describe("the doors of a room (S10-T05)", () => {
+  const [door] = CITADEL.doors;
+  function atDoor() {
+    const players = duel("pistol", CITADEL);
+    players.room.place("a", { x: 830, z: 970 });
+    players.room.place("b", { x: 960, z: 970 });
+    players.room.runTicks();
+    return players;
+  }
+  const doorOf = (room: Simulated3dRoom) => room.state.doors.get(door!.id)!;
+
+  it("are in the state, and one press closes one for everybody", () => {
+    const { room, a, b } = atDoor();
+    expect([...room.state.doors.keys()]).toEqual(CITADEL.doors.map(({ id }) => id));
+    a.send({ actions: Action3d.USE });
+    room.runTicks();
+    expect(doorOf(room)).toMatchObject({ open: false, changedAt: room.state.serverTick });
+    a.send({ pitch: -0.25, actions: Action3d.FIRE });
+    room.runTicks();
+    expect(room.shotsOf("a")[0]!.ends).toMatchObject([{ hit: "solid", targetId: null }]);
+    expect(b.state.hp).toBe(MAX_HP);
+  });
+
+  it("are rewound with the players: a shot still passes the door that was open for the shooter", () => {
+    const { room, a, b } = atDoor();
+    room.rtt.set("a", 150);
+    room.runTicks(5);
+    b.send({ actions: Action3d.USE });
+    room.runTicks(2);
+    expect(doorOf(room).open).toBe(false);
+    a.send({ pitch: -0.25, actions: Action3d.FIRE, viewTick: room.state.serverTick - 4 });
+    room.runTicks();
+    expect(b.state.hp).toBeLessThan(MAX_HP);
+  });
+
+  it("can't be used from afar, nor flicker when the switch is held", () => {
+    const { room, a } = atDoor();
+    room.place("a", { x: 600, z: 970 });
+    a.send({ actions: Action3d.USE });
+    room.runTicks();
+    expect(doorOf(room).open).toBe(true);
+    room.place("a", { x: 830, z: 970 });
+    let changes = 0;
+    for (let t = 0; t < 3 * DOOR_COOLDOWN_TICKS; t++) {
+      const { open } = doorOf(room);
+      a.send({ actions: Action3d.USE });
+      room.runTicks();
+      if (doorOf(room).open !== open) changes++;
+    }
+    expect(changes).toBe(3);
+    expect(room.kicks).toEqual([]);
   });
 });
 
 /** What a changed client could try (S9-T03, SEC-02). It only ever sends valid messages: the invalid ones are above. */
 describe("a cheating client gains nothing", () => {
-  /** The ids of a player's bullets, with the tick each was fired in. */
-  const shotsOf = (room: Simulated3dRoom, id: string) =>
-    room.sent.filter(([type]) => type === BULLET_START_MESSAGE).flatMap(([, message]) => bulletStart3dMsgSchema.parse(message)).filter((b) => b.shooterId === id);
+  const shotsOf = (room: Simulated3dRoom, id: string) => room.shotsOf(id);
 
   it("by jumping in the air: holding JUMP takes it no higher than one jump, and two inputs per tick don't either", () => {
     const highest = (perTick: number) => {
@@ -247,8 +377,9 @@ describe("a cheating client gains nothing", () => {
       room.runTicks();
     }
     const fired = shotsOf(room, "a");
-    const at = [...new Set(fired.map((b) => b.tick))];
-    expect(fired).toHaveLength(at.length * pellets);
+    const at = [...new Set(fired.map((shot) => shot.tick))];
+    expect(fired).toHaveLength(at.length);
+    for (const shot of fired) expect(shot.ends).toHaveLength(pellets);
     // Two full magazines with one reload between them, and the first shot after the second reload.
     expect(at).toHaveLength(2 * magazine + 1);
     at.slice(1).forEach((tick, i) => expect(tick - at[i]!).toBeGreaterThanOrEqual((i + 1) % magazine === 0 ? pause : fireIntervalTicks));
@@ -269,6 +400,32 @@ describe("a cheating client gains nothing", () => {
       expect(a.state.reloadUntil).toBe(until);
     }
     expect(shotsOf(room, "a")).toHaveLength(1);
+  });
+
+  it("by asking for the scope only when it shoots: it has to be held", () => {
+    const { room, a } = duel("sniper");
+    for (let t = 0; t < 20; t++) {
+      a.send({ actions: t % 2 === 0 ? Action3d.SCOPE : 0 });
+      room.runTicks();
+      expect(a.state.scopedSince).toBe(t % 2 === 0 ? room.state.serverTick : 0);
+    }
+    const from = room.state.serverTick + 1;
+    for (let t = 0; t < 10; t++) {
+      a.send({ move: { x: 0, z: -1 }, actions: Action3d.SCOPE });
+      room.runTicks();
+    }
+    expect(a.state.scopedSince).toBe(from);
+    // And it slows them.
+    expect(1150 - a.state.z).toBeCloseTo(10 * PLAYER_SPEED * GUNS_3D.sniper.scope!.speed, 6);
+  });
+
+  it("by stopping for a single tick to shoot: the gun is still unsteady", () => {
+    const { room, a } = duel("pistol");
+    a.send({ move: { x: 0, z: -1 } });
+    room.runTicks();
+    a.send({ actions: Action3d.FIRE });
+    room.runTicks();
+    expect(a.state.unrest).toBe(0.75);
   });
 
   it("by repeating or going back in seq: an input counts once", () => {
@@ -294,11 +451,8 @@ describe("a cheating client gains nothing", () => {
   it("once it is dead: it can't move, turn or shoot", () => {
     const { room, a, b } = duel("sniper");
     room.state.botsEnabled = false;
-    b.send({ yaw: Math.PI, pitch: -0.15, actions: Action3d.FIRE });
-    room.runTicks(6);
-    expect(a.state.hp).toBeLessThan(MAX_HP);
     while (a.state.alive) {
-      b.send({ yaw: Math.PI, pitch: -0.15, actions: Action3d.FIRE });
+      b.send({ yaw: Math.PI, pitch: -0.15, actions: Action3d.FIRE | Action3d.SCOPE });
       room.runTicks();
     }
     const { x, z, yaw } = a.state;
@@ -313,7 +467,7 @@ describe("a cheating client gains nothing", () => {
 });
 
 describe("a lost connection (S8-T09)", () => {
-  it("keeps the player, who falls to the ground, and on return gets the bullets in flight once more", () => {
+  it("keeps the player, who falls to the ground, and moves on after the return", () => {
     const { room, a, b } = duel("sniper");
     room.allowReconnection = (() => new Promise(() => undefined)) as unknown as typeof room.allowReconnection;
     a.send({ actions: Action3d.JUMP });
@@ -324,14 +478,11 @@ describe("a lost connection (S8-T09)", () => {
     expect(a.state.y).toBeLessThan(1);
 
     b.send({ yaw: 0, pitch: 0.1, actions: Action3d.FIRE });
-    room.runTicks(3);
+    room.runTicks();
     a.received.length = 0;
     room.onReconnect(a.client);
-    const [[type, message]] = a.received as [[string, unknown]];
-    expect(type).toBe(BULLET_START_MESSAGE);
-    const [bullet] = bulletStart3dMsgSchema.parse(message);
-    expect(bullet).toMatchObject({ id: 1, shooterId: "b", tick: room.state.serverTick, headStart: 0 });
-    expect(bullet!.x).toBeGreaterThan(400);
+    // A shot is over at once, so there is nothing to catch up on.
+    expect(a.received).toEqual([]);
     a.send({ move: { x: 0, z: 1 } });
     room.runTicks();
     expect(a.state.z).toBe(1150 + PLAYER_SPEED);
@@ -339,8 +490,8 @@ describe("a lost connection (S8-T09)", () => {
 });
 
 describe("a whole match (S8 AC1)", () => {
-  it("is played by one human and five bots with all guns, ends by the rules, and is recorded under its own mode", { timeout: 30_000 }, () => {
-    const room = (self = Simulated3dRoom.start(true));
+  it.each([...MAPS_3D])("on $name is played by one human and five bots with all guns, ends by the rules, and is recorded under its own mode and map", { timeout: 30_000 }, (map) => {
+    const room = (self = Simulated3dRoom.start(true, map));
     room.join("a", "smg");
     const timed = tickTimes3d.summary().ticks;
     room.runUntil("playing");
@@ -357,12 +508,12 @@ describe("a whole match (S8 AC1)", () => {
     expect(tickTimes3d.summary().ticks).toBeGreaterThan(timed + 100);
 
     const summary = matchSummarySchema.parse(room.sent.find(([type]) => type === MATCH_SUMMARY_MESSAGE)![1]);
-    expect(summary).toMatchObject({ mode: FPS_MODE, mapId: ARENA_3D.id });
+    expect(summary).toMatchObject({ mode: FPS_MODE, mapId: map.id });
     expect(summary.participants).toHaveLength(6);
-    expect(results).toMatchObject([{ id: summary.matchId, mode: FPS_MODE, map: ARENA_3D.id }]);
-    // Every bullet that was announced has ended, once.
-    const idsOf = (wanted: string) => room.sent.filter(([type]) => type === wanted).flatMap(([, m]) => (m as Array<{ id: number }>).map(({ id }) => id));
-    expect(idsOf(BULLET_END_MESSAGE).sort((x, y) => x - y)).toEqual(idsOf(BULLET_START_MESSAGE));
+    expect(results).toMatchObject([{ id: summary.matchId, mode: FPS_MODE, map: map.id }]);
+    const shots = room.sent.filter(([type]) => type === SHOTS_MESSAGE).flatMap(([, message]) => shots3dMsgSchema.parse(message));
+    expect(shots.map(({ id }) => id)).toEqual(shots.map((_, i) => i + 1));
+    expect(shots.length).toBeGreaterThan(20);
     room.runUntil("disposed");
     expect(room.closed).toBe(true);
   });
