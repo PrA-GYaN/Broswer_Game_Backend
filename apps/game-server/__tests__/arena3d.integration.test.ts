@@ -9,6 +9,7 @@ import {
   DEFAULT_MODE,
   FPS_MODE,
   INPUT_MESSAGE,
+  MAX_MESSAGE_BYTES,
   PRIVATE_ARENA_3D_ROOM,
   PRIVATE_ARENA_ROOM,
   arena3dStateSchema,
@@ -84,6 +85,17 @@ describe("a private 3D room", () => {
     expect(seen(guest).players[guest.sessionId]).toMatchObject({ weapon: "shotgun", bot: false });
     const stranger = await enter(() => server.sdk.joinOrCreate(ARENA_3D_ROOM, arenaJoinOptions(FPS_MODE)));
     expect(stranger.roomId).not.toBe(host.roomId);
+  });
+});
+
+describe("limits (S9-T03)", () => {
+  it("remove a client that sends an oversized message, and nobody else", async () => {
+    const mode = "fps-e2e-size";
+    const [cheat, other] = [await enter(() => server.sdk.joinOrCreate(ARENA_3D_ROOM, arenaJoinOptions(mode))), await enter(() => server.sdk.joinOrCreate(ARENA_3D_ROOM, arenaJoinOptions(mode)))];
+    cheat.reconnection.enabled = false;
+    cheat.send(INPUT_MESSAGE, { ...input(1), padding: "x".repeat(MAX_MESSAGE_BYTES) });
+    await expect.poll(() => server.roomOf(other).clients.length).toBe(1);
+    expect(server.roomOf(other).clients[0]!.sessionId).toBe(other.sessionId);
   });
 });
 

@@ -1,6 +1,6 @@
 {
   "name": "@pragyan0000/arena-game-core",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Project Arena game rules: the pure, deterministic simulation (movement, collisions, combat rules, seeded RNG) shared by the game server and the browser client.",
   "license": "UNLICENSED",
   "repository": {

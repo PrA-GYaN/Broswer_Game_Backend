@@ -357,7 +357,7 @@ async function signInWithGitHub(login: string, session?: string) {
   return { status: back.status, location: back.headers.get("location"), cookie, user: who.json?.user as { id: string; username: string; name: string } | undefined };
 }
 /** Of this run alone: leaderboards in a shared Redis outlive a run. */
-const MODE = `run-${Date.now().toString(36)}`;
+const MODE = `e2e-run-${Date.now().toString(36)}`;
 /** Hands in a finished match, as a room does, and waits until it is recorded. */
 async function play(...players: Parameters<typeof resultOf>[0]) {
   const result = resultOf(players, { mode: MODE });
@@ -462,8 +462,8 @@ describe("the read APIs (API-01 to API-04)", () => {
       await db.insert(schema.user).values({ id, name: `Page ${i}`, username: id, email: `${id}@example.test` });
       return id;
     }));
-    await redis.zadd("lb:global:paged", ...accounts.flatMap((id, i) => [i / 7, id]));
-    const page = async (query: string) => leaderboardResponseSchema.parse((await call(`/api/leaderboard?mode=paged${query}`)).json);
+    await redis.zadd("lb:global:e2e-paged", ...accounts.flatMap((id, i) => [i / 7, id]));
+    const page = async (query: string) => leaderboardResponseSchema.parse((await call(`/api/leaderboard?mode=e2e-paged${query}`)).json);
     const first = await page("");
     expect([first.entries.length, first.total, first.limit]).toEqual([20, 23, 20]);
     expect(first.entries[0]).toEqual({ rank: 1, username: "page-22", name: "Page 22", score: 22 / 7 });
@@ -495,6 +495,7 @@ describe("the read APIs (API-01 to API-04)", () => {
       "/api/leaderboard?page=x",
       "/api/leaderboard?period=monthly",
       "/api/leaderboard?mode=A%20B",
+      "/api/leaderboard?mode=duel",
       "/api/leaderboard?mode=ffa&mode=duel",
       "/api/leaderboard?sort=name",
       "/api/users/a%20b",

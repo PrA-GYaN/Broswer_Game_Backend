@@ -1,16 +1,16 @@
 /**
- * `pnpm balance --matches 1000 --players 6 --difficulty normal --seed 1`: wins per weapon
- * in matches between bots. Exits with 1 if a weapon wins more than MAX_FAIR_SHARE times
+ * `pnpm balance --mode fps --matches 1000 --players 6 --difficulty normal --seed 1`: wins per weapon
+ * of a mode (ffa: Classic, fps: 3D) in matches between bots. Exits with 1 if a weapon wins more than MAX_FAIR_SHARE times
  * its fair share.
  */
 import { parseArgs } from "node:util";
 import { BOT_DIFFICULTIES, type BotDifficultyName } from "@arena/bot-brain";
-import { BALANCE_DEFAULTS, MAX_FAIR_SHARE, runBalance } from "./balance.js";
+import { BALANCE_DEFAULTS, BALANCE_MODES, MAX_FAIR_SHARE, runBalance } from "./balance.js";
 
 const text = (value: unknown) => ({ type: "string", default: String(value) }) as const;
 const { values } = parseArgs({
   args: process.argv.slice(2).filter((arg) => arg !== "--"),
-  options: { matches: text(BALANCE_DEFAULTS.matches), players: text(BALANCE_DEFAULTS.players), seed: text(BALANCE_DEFAULTS.seed), difficulty: text(BALANCE_DEFAULTS.difficulty) },
+  options: { mode: text(BALANCE_DEFAULTS.mode), matches: text(BALANCE_DEFAULTS.matches), players: text(BALANCE_DEFAULTS.players), seed: text(BALANCE_DEFAULTS.seed), difficulty: text(BALANCE_DEFAULTS.difficulty) },
 });
 const whole = (name: "matches" | "players" | "seed", min: number, max: number): number => {
   const value = Number(values[name]);
@@ -18,11 +18,13 @@ const whole = (name: "matches" | "players" | "seed", min: number, max: number): 
   return value;
 };
 if (!Object.hasOwn(BOT_DIFFICULTIES, values.difficulty)) throw new Error(`--difficulty must be one of ${Object.keys(BOT_DIFFICULTIES).join(", ")}`);
+const mode = BALANCE_MODES.find((known) => known === values.mode);
+if (!mode) throw new Error(`--mode must be one of ${BALANCE_MODES.join(", ")}`);
 
 const started = performance.now();
-const report = runBalance({ matches: whole("matches", 1, 100_000), players: whole("players", 5, 8), seed: whole("seed", 0, 2 ** 31), difficulty: values.difficulty as BotDifficultyName });
+const report = runBalance({ mode, matches: whole("matches", 1, 100_000), players: whole("players", 5, 8), seed: whole("seed", 0, 2 ** 31), difficulty: values.difficulty as BotDifficultyName });
 const { options } = report;
-console.log(`${options.matches} matches of ${options.players} ${options.difficulty} bots, seeds ${options.seed} to ${options.seed + options.matches - 1}, in ${((performance.now() - started) / 1000).toFixed(1)} s`);
+console.log(`${options.matches} ${options.mode} matches of ${options.players} ${options.difficulty} bots, seeds ${options.seed} to ${options.seed + options.matches - 1}, in ${((performance.now() - started) / 1000).toFixed(1)} s`);
 console.table(
   Object.fromEntries(
     report.weapons.map((w) => [

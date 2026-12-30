@@ -5,7 +5,7 @@ import { GUEST_NAME, botDisplayName, leaderboardQuerySchema, matchDetailSchema, 
 describe("query parameters", () => {
   it("have defaults", () => {
     expect(leaderboardQuerySchema.parse({})).toEqual({ mode: "ffa", period: "global", page: 1, limit: 20 });
-    expect(leaderboardQuerySchema.parse({ mode: "duel", period: "weekly", page: "3", limit: "100" })).toEqual({ mode: "duel", period: "weekly", page: 3, limit: 100 });
+    expect(leaderboardQuerySchema.parse({ mode: "fps", period: "weekly", page: "3", limit: "100" })).toEqual({ mode: "fps", period: "weekly", page: 3, limit: 100 });
     expect(matchHistoryQuerySchema.parse({})).toEqual({ limit: 20 });
   });
   it.each([{ limit: "101" }, { limit: "0" }, { limit: "-1" }, { limit: "1.5" }, { limit: "1e1" }, { limit: "" }, { limit: ["1", "2"] }, { page: "0" }, { period: "monthly" }, { mode: "FFA!" }, { sort: "x" }])("refuse %j", (query) =>

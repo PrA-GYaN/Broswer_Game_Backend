@@ -116,8 +116,8 @@ These use `DATABASE_URL` and `REDIS_URL` from the environment or else from `.env
 Bump the version in the package's `package.json` on `main`, then push a tag; `release.yml` publishes it to npm:
 
 ```bash
-git tag arena-protocol-v0.9.0 && git push origin arena-protocol-v0.9.0
-git tag arena-game-core-v0.9.0 && git push origin arena-game-core-v0.9.0
+git tag arena-protocol-v0.9.1 && git push origin arena-protocol-v0.9.1
+git tag arena-game-core-v0.9.1 && git push origin arena-game-core-v0.9.1
 ```
 
 ## Repository layout (SRS §6, backend part)

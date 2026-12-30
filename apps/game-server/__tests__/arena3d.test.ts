@@ -192,6 +192,126 @@ describe("shooting", () => {
   });
 });
 
+/** What a changed client could try (S9-T03, SEC-02). It only ever sends valid messages: the invalid ones are above. */
+describe("a cheating client gains nothing", () => {
+  /** The ids of a player's bullets, with the tick each was fired in. */
+  const shotsOf = (room: Simulated3dRoom, id: string) =>
+    room.sent.filter(([type]) => type === BULLET_START_MESSAGE).flatMap(([, message]) => bulletStart3dMsgSchema.parse(message)).filter((b) => b.shooterId === id);
+
+  it("by jumping in the air: holding JUMP takes it no higher than one jump, and two inputs per tick don't either", () => {
+    const highest = (perTick: number) => {
+      const { room, a } = duel();
+      let [top, takeOffs, grounded] = [0, 0, true];
+      for (let t = 0; t < 120 && room.kicks.length === 0; t++) {
+        // Saved credits allow a second input now and then, and no more.
+        for (let n = 0; n < (t % 20 === 0 ? perTick : 1); n++) a.send({ actions: Action3d.JUMP });
+        room.runTicks();
+        top = Math.max(top, a.state.y);
+        if (grounded && !a.state.grounded) takeOffs++;
+        grounded = a.state.grounded;
+      }
+      expect(room.kicks).toEqual([]);
+      return { top, takeOffs };
+    };
+    const honest = highest(1);
+    expect(honest.top).toBeLessThan(56);
+    expect(honest.takeOffs).toBeGreaterThan(2);
+    expect(highest(2).top).toBeLessThan(56);
+  });
+
+  it("by leaving inputs out in the air: it can't hover", () => {
+    const { room, a } = duel();
+    a.send({ actions: Action3d.JUMP });
+    room.runTicks();
+    let ticks = 0;
+    while (!a.state.grounded) {
+      // One input now and then, to make up for some of the ticks it held still.
+      if (ticks % 5 === 0) a.send();
+      room.runTicks();
+      if (++ticks > 60) throw new Error(`still at ${a.state.y}`);
+    }
+    // An honest jump lasts 21 ticks.
+    expect(ticks).toBeLessThanOrEqual(21 + 6);
+  });
+
+  it.each(["pistol", "smg", "shotgun", "sniper"] as const)("by asking the %s to fire in every input, two per tick: fire rate, ammo and reload hold", (weapon) => {
+    const { fireIntervalTicks, magazine, reloadTicks, pellets } = GUNS_3D[weapon];
+    // The sniper reloads faster than it fires.
+    const pause = Math.max(reloadTicks, fireIntervalTicks);
+    const { room, a } = duel(weapon);
+    room.place("b", { x: 1500, z: 60 });
+    const ticks = 2 * (fireIntervalTicks * (magazine - 1) + pause) + 1;
+    for (let t = 0; t < ticks; t++) {
+      a.send({ yaw: 2, pitch: 1.2, actions: Action3d.FIRE });
+      if (t % 10 === 0) a.send({ yaw: 2, pitch: 1.2, actions: Action3d.FIRE });
+      room.runTicks();
+    }
+    const fired = shotsOf(room, "a");
+    const at = [...new Set(fired.map((b) => b.tick))];
+    expect(fired).toHaveLength(at.length * pellets);
+    // Two full magazines with one reload between them, and the first shot after the second reload.
+    expect(at).toHaveLength(2 * magazine + 1);
+    at.slice(1).forEach((tick, i) => expect(tick - at[i]!).toBeGreaterThanOrEqual((i + 1) % magazine === 0 ? pause : fireIntervalTicks));
+    expect(room.kicks).toEqual([]);
+  });
+
+  it("by asking to reload again and again: that makes it no faster, and it can't fire meanwhile", () => {
+    const { room, a } = duel("pistol");
+    a.send({ yaw: 2, pitch: 1.2, actions: Action3d.FIRE });
+    room.runTicks();
+    a.send({ actions: Action3d.RELOAD });
+    room.runTicks();
+    const until = a.state.reloadUntil;
+    expect(until - room.state.serverTick).toBe(GUNS_3D.pistol.reloadTicks);
+    while (room.state.serverTick < until - 1) {
+      a.send({ yaw: 2, pitch: 1.2, actions: Action3d.RELOAD | Action3d.FIRE });
+      room.runTicks();
+      expect(a.state.reloadUntil).toBe(until);
+    }
+    expect(shotsOf(room, "a")).toHaveLength(1);
+  });
+
+  it("by repeating or going back in seq: an input counts once", () => {
+    const { room, a } = duel();
+    for (let t = 0; t < 5; t++) {
+      a.send({ seq: 1, move: { x: 0, z: -1 } });
+      room.runTicks();
+    }
+    expect(a.state.z).toBe(1150 - PLAYER_SPEED);
+    expect(a.state.lastProcessedSeq).toBe(1);
+  });
+
+  it("by walking into the walls: it stays in the map, outside everything solid", () => {
+    const { room, a } = duel();
+    // West from x = 100, along the outer wall, with every input turned a little.
+    for (let t = 0; t < 200; t++) {
+      a.send({ move: { x: -1, z: Math.sin(t) }, actions: Action3d.JUMP });
+      room.runTicks();
+      expect(a.state.x).toBeGreaterThanOrEqual(20 - 1e-6);
+    }
+  });
+
+  it("once it is dead: it can't move, turn or shoot", () => {
+    const { room, a, b } = duel("sniper");
+    room.state.botsEnabled = false;
+    b.send({ yaw: Math.PI, pitch: -0.15, actions: Action3d.FIRE });
+    room.runTicks(6);
+    expect(a.state.hp).toBeLessThan(MAX_HP);
+    while (a.state.alive) {
+      b.send({ yaw: Math.PI, pitch: -0.15, actions: Action3d.FIRE });
+      room.runTicks();
+    }
+    const { x, z, yaw } = a.state;
+    const shots = shotsOf(room, "a").length;
+    for (let t = 0; t < 10; t++) {
+      a.send({ move: { x: 1, z: 0 }, yaw: 2, actions: Action3d.FIRE | Action3d.JUMP });
+      room.runTicks();
+    }
+    expect(a.state).toMatchObject({ x, z, yaw, alive: false });
+    expect(shotsOf(room, "a")).toHaveLength(shots);
+  });
+});
+
 describe("a lost connection (S8-T09)", () => {
   it("keeps the player, who falls to the ground, and on return gets the bullets in flight once more", () => {
     const { room, a, b } = duel("sniper");
