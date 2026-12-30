@@ -7,6 +7,7 @@ import { BOT_DIFFICULTIES, createBotMemory, decide, type BotDifficulty, type Bot
 import {
   ACTION_FIRE,
   LASER_DAMAGE,
+  GUNS_3D,
   WEAPON_IDS,
   addPlayer,
   advanceBullets,
@@ -23,10 +24,12 @@ import {
   updateMatch,
   type BulletEnd,
   type GameState,
+  type GunId,
   type PlayerInput,
   type Standing,
   type WeaponId,
 } from "@pragyan0000/arena-game-core";
+import { playMatch3d } from "./match3d.js";
 
 /** What one player did in a match. */
 export interface Performance extends Standing {
@@ -116,14 +119,21 @@ export function playMatch(seed: number, weapons: readonly WeaponId[], difficulty
   return { state, players, peakBullets };
 }
 
+/** `ffa` is Classic and `fps` the 3D mode. */
+export const BALANCE_MODES = ["ffa", "fps"] as const;
+export type BalanceMode = (typeof BALANCE_MODES)[number];
+/** The weapons of each mode. */
+export const WEAPONS_OF: Readonly<Record<BalanceMode, readonly WeaponId[]>> = { ffa: WEAPON_IDS, fps: Object.keys(GUNS_3D) as GunId[] };
+
 export interface BalanceOptions {
+  readonly mode: BalanceMode;
   readonly matches: number;
   readonly seed: number;
   /** Bots per match, 5 to 8: with fewer, not every weapon is in every match. */
   readonly players: number;
   readonly difficulty: BotDifficultyName;
 }
-export const BALANCE_DEFAULTS: BalanceOptions = { matches: 1000, seed: 1, players: 6, difficulty: "normal" };
+export const BALANCE_DEFAULTS: BalanceOptions = { mode: "ffa", matches: 1000, seed: 1, players: 6, difficulty: "normal" };
 /** No weapon may win more than this many times its fair share (S7 AC7, provisional: Q-20). */
 export const MAX_FAIR_SHARE = 1.5;
 
@@ -152,19 +162,20 @@ export interface BalanceReport {
   readonly balanced: boolean;
 }
 
-/** The weapons of one match: all five in turn, starting with another one each time, so that every weapon gets every place equally often. */
-export function mixedWeapons(match: number, players: number): WeaponId[] {
-  return Array.from({ length: players }, (_, seat) => WEAPON_IDS[(match + seat) % WEAPON_IDS.length]!);
+/** The weapons of one match: all of the mode in turn, starting with another one each time, so that every weapon gets every place equally often. */
+export function mixedWeapons<W extends WeaponId>(match: number, players: number, weapons: readonly W[]): W[] {
+  return Array.from({ length: players }, (_, seat) => weapons[(match + seat) % weapons.length]!);
 }
 
 export function runBalance(options: BalanceOptions): BalanceReport {
   const difficulty = BOT_DIFFICULTIES[options.difficulty];
-  const totals = new Map(WEAPON_IDS.map((weapon) => [weapon, { seats: 0, wins: 0, eliminations: 0, damage: 0, shots: 0, hits: 0, reloads: 0 }]));
+  const totals = new Map(WEAPONS_OF[options.mode].map((weapon) => [weapon, { seats: 0, wins: 0, eliminations: 0, damage: 0, shots: 0, hits: 0, reloads: 0 }]));
   let refused = 0;
   let peakBullets = 0;
   let ticks = 0;
   for (let match = 0; match < options.matches; match++) {
-    const report = playMatch(options.seed + match, mixedWeapons(match, options.players), difficulty);
+    const seed = options.seed + match;
+    const report = options.mode === "fps" ? playMatch3d(seed, mixedWeapons(match, options.players, WEAPONS_OF.fps as readonly GunId[]), difficulty) : playMatch(seed, mixedWeapons(match, options.players, WEAPON_IDS), difficulty);
     peakBullets = Math.max(peakBullets, report.peakBullets);
     ticks += report.state.match!.end!.tick;
     const winners = report.players.filter((p) => p.placement === 1).length;

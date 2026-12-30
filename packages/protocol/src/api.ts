@@ -16,7 +16,8 @@
  * Every refusal has a JSON body with one of API_ERRORS.
  */
 import { z } from "zod";
-import { CORE_MODE, gameModeSchema } from "./arenaJoin.js";
+import { fpsModeSchema } from "./arena3d.js";
+import { CORE_MODE, classicModeSchema, gameModeSchema } from "./arenaJoin.js";
 import { matchDetailSchema } from "./matchSummary.js";
 
 export const API_ERRORS = [
@@ -74,7 +75,8 @@ export const LEADERBOARD_PERIODS = ["global", "weekly"] as const;
 export type LeaderboardPeriod = (typeof LEADERBOARD_PERIODS)[number];
 
 export const leaderboardQuerySchema = z.strictObject({
-  mode: gameModeSchema.default(CORE_MODE),
+  /** Only a mode that exists. Classic if it is left out. */
+  mode: z.union([classicModeSchema, fpsModeSchema]).default(CORE_MODE),
   period: z.enum(LEADERBOARD_PERIODS).default("global"),
   /** From 1. A page past the end is empty. */
   page: queryNumber(1_000_000).default(1),

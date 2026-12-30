@@ -44,10 +44,18 @@ export const BULLET_GRAVITY = 0.6;
 export { PLAYER_RADIUS };
 
 /**
- * The guns of the 3D mode; there is no laser. The numbers are Classic's, except where 3D
- * needs another: the sniper reaches across this larger map, far enough for its drop to matter.
+ * The guns of the 3D mode; there is no laser. The numbers are Classic's, except:
+ * - The sniper reaches across this larger map, far enough for its drop to matter.
+ * - Damage, tuned with `pnpm balance --mode fps` (S9-T04). Walls bring players close together,
+ *   where the sniper was helpless and the shotgun and SMG won too often.
+ *
+ * Clients draw bullets and predict reloads from the other numbers. Only damage can change
+ * without a new client.
  */
 export const GUNS_3D: Readonly<Record<GunId, GunProfile>> = {
   ...GUNS,
-  sniper: { ...GUNS.sniper, range: 1200 },
+  pistol: { ...GUNS.pistol, damage: 15, closeDamage: 15 },
+  smg: { ...GUNS.smg, damage: 9, closeDamage: 9 },
+  shotgun: { ...GUNS.shotgun, damage: 10, closeDamage: 10 },
+  sniper: { ...GUNS.sniper, range: 1200, damage: 75, closeDamage: 45 },
 };

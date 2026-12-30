@@ -390,7 +390,7 @@ describe("the state hash", () => {
     const state = play(42);
     expect(hashState3d(play(42))).toBe(hashState3d(state));
     expect(hashState3d(play(43))).not.toBe(hashState3d(state));
-    expect(hashState3d(state)).toBe("900:149696630:52c917d6");
+    expect(hashState3d(state)).toBe("900:149696630:787473be");
   });
 
   it("changes with the last bit of a position, and with anything about the match", () => {
