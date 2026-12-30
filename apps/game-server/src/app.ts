@@ -26,8 +26,9 @@ import { rootLogger } from "./logger.js";
 import { startMaintenance } from "./maintenance.js";
 import { ResultRecorder } from "./results/recorder.js";
 import { setResultSink } from "./results/sink.js";
-import { Arena3dRoom, navMap } from "./rooms/Arena3dRoom.js";
+import { Arena3dRoom } from "./rooms/Arena3dRoom.js";
 import { ArenaMatchRoom, DEFAULT_ROOM_SETTINGS, type ArenaRoomSettings } from "./rooms/ArenaMatchRoom.js";
+import { prepareMaps } from "./rooms/maps3d.js";
 import { PrivateArena3dRoom } from "./rooms/PrivateArena3dRoom.js";
 import { PrivateArenaRoom } from "./rooms/PrivateArenaRoom.js";
 import { releaseFrom } from "./sentry.js";
@@ -147,7 +148,7 @@ export function createGameServer(env: GameServerEnv): GameServerHandle {
       kicks = await serveKicks(redis);
       stats.start();
       maintenance = startMaintenance(db, redis, rootLogger());
-      navMap(); // now, and not in the first tick of a match
+      prepareMaps(); // now, and not in the first tick of a match
     },
   });
 

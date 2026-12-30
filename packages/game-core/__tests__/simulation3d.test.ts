@@ -5,8 +5,12 @@ import {
   ACTION_FIRE,
   ACTION_JUMP,
   ACTION_RELOAD,
+  ACTION_SCOPE,
   ACTION_SHIELD,
+  ACTION_USE,
   ARENA_3D,
+  CITADEL,
+  DOOR_COOLDOWN_TICKS,
   ELIMINATION_SCORE,
   EYE_HEIGHT,
   GUNS_3D,
@@ -22,11 +26,8 @@ import {
   ZONE_SHRINK_INTERVAL_TICKS,
   abandonMatch,
   addPlayer3d,
-  advanceGuns3d,
   advancePlayerWithActions3d,
-  bulletAt3d,
   checkMatchEnd,
-  clearBullets3d,
   createState3d,
   createWorld3d,
   damagePlayer3d,
@@ -38,10 +39,12 @@ import {
   randomPickupPlace3d,
   removePlayer3d,
   shoot3d,
+  spreadOf,
   standings,
   startMatch3d,
   stepWithActions3d,
   updateMatch3d,
+  useDoor,
   zoneAt3d,
   type GameState3d,
   type GunId,
@@ -180,66 +183,151 @@ describe("guns", () => {
     expect(asked).toEqual(plain);
   });
 
-  it("hit along the aim, take HP and credit the shooter", () => {
-    let state = match(["a", "b", "c"], "sniper");
-    const shot = shoot3d(world, state, "a", 0, { yaw: 0, pitch: -0.1 });
-    expect(shot.fired).toHaveLength(1);
-    expect(shot.fired[0]).toMatchObject({ x: 100, y: GROUND + EYE_HEIGHT, z: 950 });
-    state = shot.state;
-    const ended = [];
-    while (state.guns.bullets.length > 0) {
-      const flown = advanceGuns3d(world, state, state.players);
-      state = flown.state;
-      ended.push(...flown.ended);
-    }
-    expect(ended).toMatchObject([{ reason: "hit", targetId: "b", damage: GUNS_3D.sniper.closeDamage }]);
-    expect(get(state, "b").hp).toBe(MAX_HP - GUNS_3D.sniper.closeDamage);
-    expect(standings(state).find((s) => s.id === "a")).toMatchObject({ damageDealt: GUNS_3D.sniper.closeDamage });
+  it("hit along the aim in the same tick, take HP and credit the shooter", () => {
+    const state = match(["a", "b", "c"], "pistol");
+    const { state: after, shot } = shoot3d(world, state, "a", { yaw: 0, pitch: -0.15 });
+    expect(shot).toMatchObject({ id: 1, shooterId: "a", weapon: "pistol", from: { x: 100, y: GROUND + EYE_HEIGHT, z: 950 }, ends: [{ hit: "player", targetId: "b", part: "body", damage: 26 }] });
+    expect(after.tick).toBe(state.tick);
+    expect(get(after, "b").hp).toBe(MAX_HP - 26);
+    expect(standings(after).find((s) => s.id === "a")).toMatchObject({ damageDealt: 26 });
+    // Without an aim it goes where the player looks.
+    expect(shoot3d(world, change(state, "a", { pitch: -0.15 }), "a").shot).toEqual(shot);
   });
 
-  it("give a bullet a head start of at most 3 ticks, which can already hit", () => {
-    const state = arena(["a", "b"], "sniper");
-    const { speed, drag } = GUNS_3D.sniper;
-    const ahead = shoot3d(world, change(state, "b", { z: 400 }), "a", 99).state.guns.bullets[0]!;
-    expect(ahead.travelled).toBeCloseTo(speed * (1 + (1 - drag) + (1 - drag) ** 2), 0);
-    expect(shoot3d(world, state, "a", 3, { yaw: 0, pitch: -0.1 }).ended).toMatchObject([{ targetId: "b" }]);
-  });
-
-  it("don't let one target stop two bullets that each could kill, nor the dead shoot", () => {
+  it("don't let one target stop two pellets that each could kill, nor the dead shoot or be shot", () => {
     const state = change(arena(["a", "b", "c"], "shotgun"), "b", { x: 160, hp: 1 });
-    const { state: after, ended } = shoot3d(world, change(state, "c", { x: 210 }), "a", 3, { yaw: 0, pitch: -0.2 });
+    const { state: after, shot } = shoot3d(world, change(state, "c", { x: 210 }), "a", { yaw: 0, pitch: -0.2 });
     expect(get(after, "b")).toMatchObject({ alive: false, hp: 0 });
-    expect(ended.filter((e) => e.targetId === "b")).toHaveLength(1);
-    expect(shoot3d(world, after, "b")).toEqual({ state: after, fired: [], ended: [] });
-    expect(shoot3d(world, after, "nobody").fired).toEqual([]);
+    expect(shot!.ends.filter((e) => e.targetId === "b")).toHaveLength(1);
+    expect(shot!.ends.filter((e) => e.targetId === "c").length).toBeGreaterThan(2);
+    expect(shoot3d(world, after, "b")).toEqual({ state: after, shot: null });
+    expect(shoot3d(world, after, "nobody").shot).toBeNull();
     expect(damagePlayer3d(after, "b", 5)).toBe(after);
     expect(damagePlayer3d(after, "a", 5).players[0]!.hp).toBe(MAX_HP - 5);
   });
 
-  it("have bullets that clients can draw from the start alone, and that fall far below the aim at long range (S8 AC3)", () => {
-    let state = arena(["a"], "sniper");
-    state = change(state, "a", { x: 60, y: 160, z: 640, grounded: false });
-    const { state: fired, fired: [start] } = shoot3d(world, state, "a", 0, { yaw: 0, pitch: 0.12 });
-    state = fired;
-    for (let ticks = 1; ticks <= 9; ticks++) {
-      state = advanceGuns3d(world, state, state.players).state;
-      const [bullet] = state.guns.bullets;
-      const drawn = bulletAt3d("sniper", start!, start!, ticks);
-      for (const axis of ["x", "y", "z"] as const) expect(drawn[axis]).toBeCloseTo(bullet![axis], 9);
-    }
-    const half = bulletAt3d("sniper", start!, start!, 0.5);
-    expect(half.x).toBeCloseTo(start!.x + start!.vx / 2, 9);
-    // After 700 units a level shot has fallen by more than half a player.
-    const level = bulletAt3d("sniper", { x: 0, y: 0, z: 0 }, { vx: GUNS_3D.sniper.speed, vy: 0, vz: 0 }, 13);
-    expect(level.x).toBeGreaterThan(700);
-    expect(level.y).toBeLessThan(-42);
+  it("are judged against what the shooter saw, but hurt the players as they are now (S10-T09)", () => {
+    const then = arena(["a", "b", "c"]);
+    const now = change(then, "b", { z: 400, hp: 50 });
+    const aim = { yaw: 0, pitch: -0.15 };
+    expect(shoot3d(world, change(now, "c", { z: 400 }), "a", aim).shot!.ends[0]!.targetId).toBeNull();
+    const { state, shot } = shoot3d(world, now, "a", aim, then);
+    expect(shot!.ends[0]).toMatchObject({ targetId: "b" });
+    expect(get(state, "b")).toMatchObject({ z: 400, hp: 50 - 26 });
+    // Somebody who has died or left since is not in the way.
+    for (const gone of [change(now, "b", { alive: false, hp: 0 }), { ...now, players: now.players.filter((p) => p.id !== "b") }]) expect(shoot3d(world, gone, "a", aim, then).shot!.ends[0]!.targetId).toBe("c");
+  });
+});
+
+describe("a steady hand (S10-T08)", () => {
+  const spread = (state: GameState3d, id = "a") => spreadOf(get(state, id), state.tick);
+
+  it("is lost by running and jumping, and comes back 4 ticks after stopping, not after 1", () => {
+    let state = step(arena(["a"]), { a: input({ move: { x: 1, z: 0 } }) }).state;
+    const { spread: best, runSpread, airSpread } = GUNS_3D.pistol;
+    expect(spread(state)).toBeCloseTo(best + runSpread, 9);
+    const after = [1, 2, 3, 4].map(() => spread((state = step(state, { a: input() }).state)));
+    after.forEach((s, i) => expect(s).toBeCloseTo(best + runSpread * (0.75 - 0.25 * i), 9));
+    const jumped = step(state, { a: input({ actions: ACTION_JUMP }) }).state;
+    expect(spread(jumped)).toBeCloseTo(best + runSpread + airSpread, 9);
+    // Without an input, too.
+    expect(get(step(step(arena(["a"]), { a: input({ move: { x: 0.5, z: 0 } }) }).state).state, "a").unrest).toBeCloseTo(0.25, 9);
   });
 
-  it("lose their bullets when the match is over", () => {
-    const { state } = shoot3d(world, arena(["a"]), "a");
-    const cleared = clearBullets3d(state);
-    expect(cleared.removed).toEqual(state.guns.bullets);
-    expect(cleared.state.guns.bullets).toEqual([]);
+  it("of a sniper needs the scope for 8 ticks, which slows the player", () => {
+    let state = arena(["a"], "sniper");
+    const scope = GUNS_3D.sniper.scope!;
+    const aiming = { a: input({ actions: ACTION_SCOPE }) };
+    for (let t = 0; t < scope.ticks; t++) {
+      state = step(state, aiming).state;
+      expect(spread(state)).toBe(GUNS_3D.sniper.spread);
+    }
+    expect(spread((state = step(state, aiming).state))).toBe(scope.spread);
+    const { x } = get(state, "a");
+    const walked = step(state, { a: input({ move: { x: 1, z: 0 }, actions: ACTION_SCOPE }) }).state;
+    expect(get(walked, "a").x).toBeCloseTo(x + PLAYER_SPEED * scope.speed, 9);
+    expect(spread(walked)).toBeGreaterThan(scope.spread * 10);
+    // Letting go for one tick starts again, and so does reloading.
+    expect(get(step(state, { a: input() }).state, "a").scopedSince).toBe(0);
+    const reloading = step(change(state, "a", { ammo: 1 }), { a: input({ actions: ACTION_SCOPE | ACTION_RELOAD }) }).state;
+    expect(get(step(reloading, aiming).state, "a").scopedSince).toBe(0);
+    // The last shot of a magazine still goes through the scope.
+    const last = step(change(state, "a", { ammo: 1 }), { a: input({ actions: ACTION_SCOPE | ACTION_FIRE }) });
+    expect(last.actions.get("a")!.accepted).toBe(ACTION_FIRE);
+    expect(spread(last.state)).toBe(scope.spread);
+  });
+
+  it("does nothing for the other guns, and nobody aims faster by the scope's bit", () => {
+    const plain = step(arena(["a"]), { a: input({ move: { x: 1, z: 0 } }) });
+    expect(step(arena(["a"]), { a: input({ move: { x: 1, z: 0 }, actions: ACTION_SCOPE }) })).toEqual(plain);
+  });
+});
+
+describe("doors (S10-T05)", () => {
+  const citadel = createWorld3d(CITADEL);
+  const [door] = CITADEL.doors;
+  const play = (state: GameState3d, inputs: Record<string, PlayerInput3d> = {}) => stepWithActions3d(citadel, state, new Map(Object.entries(inputs)));
+  const USE = { a: input({ actions: ACTION_USE }) };
+  /** `a` west of the first door and `b` east of it, in the passage. */
+  function passage(): GameState3d {
+    let state = createState3d(7);
+    for (const id of ["a", "b"]) state = addPlayer3d(citadel, state, id, "sniper");
+    state = change(change(state, "a", { x: 830, y: GROUND, z: 970, yaw: 0 }), "b", { x: 960, y: GROUND, z: 970, yaw: Math.PI });
+    state = startMatch3d(citadel, state);
+    return { ...state, match: { ...state.match!, pickups: [] } };
+  }
+  const later = (state: GameState3d): GameState3d => ({ ...state, tick: state.tick + DOOR_COOLDOWN_TICKS });
+
+  it("start open, and close and open again with the switch, once per second", () => {
+    const start = passage();
+    expect(start.doors).toEqual([{ open: true, changedAt: 0 }, { open: true, changedAt: 0 }]);
+    const closed = play(start, USE);
+    expect(closed.actions.get("a")).toMatchObject({ accepted: ACTION_USE, onCooldown: 0 });
+    expect(closed.state.doors).toEqual([{ open: false, changedAt: 1 }, { open: true, changedAt: 0 }]);
+    const again = play(closed.state, USE);
+    expect(again.actions.get("a")).toMatchObject({ accepted: 0, onCooldown: ACTION_USE });
+    expect(again.state.doors).toBe(closed.state.doors);
+    expect(play(later(closed.state), USE).state.doors[0]!.open).toBe(true);
+    expect(hashState3d(closed.state)).not.toBe(hashState3d({ ...closed.state, doors: start.doors }));
+  });
+
+  it("can only be used from near the switch, by the living, and with a second input too", () => {
+    const start = passage();
+    expect(play(change(start, "a", { x: 700 }), USE).state.doors[0]!.open).toBe(true);
+    const dead = play(change(start, "a", { alive: false, hp: 0 }), USE);
+    expect(dead.actions.get("a")).toEqual({ accepted: 0, onCooldown: 0, whileDead: ACTION_USE });
+    expect(dead.state.doors[0]!.open).toBe(true);
+    expect(advancePlayerWithActions3d(citadel, { ...start, tick: 5 }, "a", USE.a).state.doors[0]!.open).toBe(false);
+    // Before a match there are none to use, and the first map has none at all.
+    expect(useDoor(citadel, [], get(start, "a"), [], 3)).toEqual([{ open: false, changedAt: 3 }, { open: true, changedAt: 0 }]);
+    expect(step(arena(["a"]), USE).actions.get("a")!.onCooldown).toBe(ACTION_USE);
+  });
+
+  it("don't close on anybody, but do on the dead", () => {
+    const { min, max } = door!;
+    for (const x of [min.x - PLAYER_RADIUS + 1, (min.x + max.x) / 2, max.x + PLAYER_RADIUS - 1]) {
+      const inside = change(passage(), "b", { x });
+      expect(play(inside, USE).state.doors[0]!.open).toBe(true);
+      expect(play(change(inside, "b", { alive: false, hp: 0 }), USE).state.doors[0]!.open).toBe(false);
+    }
+  });
+
+  it("stop players and shots when closed, and neither when open (S10 AC5)", () => {
+    const open = passage();
+    const closed = play(open, USE).state;
+    const run = (from: GameState3d) => {
+      let state = change(from, "b", { z: 1015 });
+      for (let t = 0; t < 30; t++) state = play(state, { a: input({ move: { x: 1, z: 0 } }) }).state;
+      return get(state, "a").x;
+    };
+    expect(run(open)).toBeGreaterThan(1000);
+    expect(run(closed)).toBeCloseTo(door!.min.x - PLAYER_RADIUS, 0);
+    const steady = (state: GameState3d) => change(state, "a", { scopedSince: 1, unrest: 0 });
+    const aim = { yaw: 0, pitch: -0.25 };
+    expect(shoot3d(citadel, steady({ ...open, tick: 20 }), "a", aim).shot!.ends[0]).toMatchObject({ hit: "player", targetId: "b" });
+    expect(shoot3d(citadel, steady({ ...closed, tick: 20 }), "a", aim).shot!.ends[0]).toMatchObject({ hit: "solid", targetId: null, through: null });
+    // As the shooter saw them (S10-T09).
+    expect(shoot3d(citadel, steady({ ...closed, tick: 20 }), "a", aim, open).shot!.ends[0]).toMatchObject({ targetId: "b" });
   });
 });
 
@@ -249,8 +337,8 @@ describe("the zone", () => {
     expect(isOutsideZone3d(zoneAt3d(ARENA_3D, 0), { x: 0, z: 0 })).toBe(false);
     ZONE_RADII_3D.forEach((radius, i) => expect(zoneAt3d(ARENA_3D, i * ZONE_SHRINK_INTERVAL_TICKS)).toEqual({ x: width / 2, z: depth / 2, radius }));
     expect(zoneAt3d(ARENA_3D, MATCH_TICKS * 2).radius).toBe(ZONE_RADII_3D.at(-1));
-    expect(nextZoneShrink3d(0)).toEqual({ elapsed: ZONE_SHRINK_INTERVAL_TICKS, radius: ZONE_RADII_3D[1] });
-    expect(nextZoneShrink3d(MATCH_TICKS)).toBeNull();
+    expect(nextZoneShrink3d(ARENA_3D, 0)).toEqual({ elapsed: ZONE_SHRINK_INTERVAL_TICKS, radius: ZONE_RADII_3D[1] });
+    expect(nextZoneShrink3d(ARENA_3D, MATCH_TICKS)).toBeNull();
   });
 
   it("hurts whoever is outside, at any height, and nobody without a match", () => {
@@ -376,11 +464,10 @@ describe("the state hash", () => {
     };
     const held = new Map<string, PlayerInput3d>();
     for (let t = 0; t < 900; t++) {
-      if (t % 10 === 0) for (const { id } of state.players) held.set(id, { move: { x: draw() * 2 - 1, z: draw() * 2 - 1 }, yaw: (draw() * 2 - 1) * Math.PI, pitch: draw() - 0.5, actions: Math.floor(draw() * 32) });
-      const before = state.players;
+      if (t % 10 === 0) for (const { id } of state.players) held.set(id, { move: { x: draw() * 2 - 1, z: draw() * 2 - 1 }, yaw: (draw() * 2 - 1) * Math.PI, pitch: draw() - 0.5, actions: Math.floor(draw() * 128) });
       const { state: moved, actions } = stepWithActions3d(world, state, held);
-      state = advanceGuns3d(world, moved, before).state;
-      for (const [id, { accepted }] of actions) if (accepted & ACTION_FIRE) state = shoot3d(world, state, id, 1).state;
+      state = moved;
+      for (const [id, { accepted }] of actions) if (accepted & ACTION_FIRE) state = shoot3d(world, state, id).state;
       state = checkMatchEnd(updateMatch3d(world, state));
     }
     return state;
@@ -390,7 +477,7 @@ describe("the state hash", () => {
     const state = play(42);
     expect(hashState3d(play(42))).toBe(hashState3d(state));
     expect(hashState3d(play(43))).not.toBe(hashState3d(state));
-    expect(hashState3d(state)).toBe("900:149696630:787473be");
+    expect(hashState3d(state)).toBe("900:149696630:760af42c");
   });
 
   it("changes with the last bit of a position, and with anything about the match", () => {
@@ -399,12 +486,14 @@ describe("the state hash", () => {
     const others = [
       change(state, "a", { x: 100 + 2 ** -46 }),
       change(state, "b", { airDebt: 1 }),
+      change(state, "b", { unrest: 0.5 }),
+      change(state, "b", { scopedSince: 1 }),
+      { ...state, shots: { ...state.shots, nextId: 9 } },
       { ...state, match: null },
       { ...state, match: { ...state.match!, pickups: [{ id: 9, kind: "health" as const, x: 1, y: 2, z: 3 }] } },
       { ...state, match: { ...state.match!, respawns: [{ kind: "health" as const, at: 5 }] } },
       { ...state, match: { ...state.match!, end: { tick: 1, reason: "time" as const } } },
       damagePlayer3d(change(state, "b", { hp: MAX_HP }), "b", 0, "a"),
-      clearBullets3d(state).state,
     ];
     expect(new Set([hash, ...others.map(hashState3d)]).size).toBe(others.length + 1);
   });

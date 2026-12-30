@@ -90,26 +90,40 @@ export type {
 // The 3D mode (Sprint 8). Nothing above depends on it. A position is the middle of a player's feet, and y points up.
 export {
   ACTION_JUMP,
-  BULLET_GRAVITY,
+  ACTION_SCOPE,
+  ACTION_USE,
+  BODY_TOP,
+  DOOR_COOLDOWN_TICKS,
   EYE_HEIGHT,
   GRAVITY,
   GUNS_3D,
+  HEAD_HEIGHT,
+  HEAD_RADIUS,
   JUMP_SPEED,
+  LEGS_TOP,
   MAX_AIR_DEBT,
   MAX_FALL_SPEED,
   MAX_PITCH,
+  MAX_PIERCED,
+  PIERCED_DAMAGE,
   PLAYER_HEIGHT,
+  SETTLE_PER_TICK,
+  SHOT_LENGTH,
+  USE_REACH,
   ZONE_RADII_3D,
+  type DamageStep,
+  type Gun3dProfile,
 } from "./world3d/constants.js";
 export { hasFallenOut, moveBody, restBody, separateBodies, spawnBody } from "./world3d/body.js";
-export { advanceBullets3d, bulletAt3d, fireGun3d } from "./world3d/bullets.js";
-export { ARENA_3D, type Map3d, type MapBox, type MapRamp, type MapSolid } from "./world3d/map.js";
+export { doorInReach, openDoors, useDoor, type DoorState } from "./world3d/doors.js";
+export { damageAt, eyeOf, firePellet, isScoped, pelletsOf, recoilOffset3d, spreadOf, type Target3d } from "./world3d/shots.js";
+export { ARENA_3D, areaAt, materialOf, type Map3d, type MapArea, type MapBox, type MapDoor, type MapRamp, type MapSolid, type Material } from "./world3d/map.js";
+export { CITADEL } from "./world3d/citadel.js";
+export { MAPS_3D, map3dById } from "./world3d/maps.js";
 export { isOutsideZone3d, nextZoneShrink3d, randomPickupPlace3d, startMatch3d, updateMatch3d, zoneAt3d } from "./world3d/match.js";
 export {
   addPlayer3d,
-  advanceGuns3d,
   advancePlayerWithActions3d,
-  clearBullets3d,
   createState3d,
   damagePlayer3d,
   hashState3d,
@@ -117,8 +131,8 @@ export {
   removePlayer3d,
   shoot3d,
   stepWithActions3d,
-  type BulletsResult3d,
+  type Seen3d,
   type TickResult3d,
 } from "./world3d/simulation.js";
-export { createWorld3d, trace, type Hit, type World3d } from "./world3d/trace.js";
-export type { Body, Bullet3d, BulletEnd3d, GameState3d, MatchState3d, Pickup3d, PlayerInput3d, PlayerState3d, Vec3, Zone3d } from "./world3d/types.js";
+export { createWorld3d, trace, worldWithDoors, type Hit, type Solids, type World3d } from "./world3d/trace.js";
+export type { Body, BodyPart, GameState3d, MatchState3d, Pickup3d, PlayerInput3d, PlayerState3d, Shot3d, ShotEnd3d, Vec3, Zone3d } from "./world3d/types.js";

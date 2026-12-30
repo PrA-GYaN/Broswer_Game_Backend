@@ -5,6 +5,7 @@
  */
 import type { ArenaJoinOptions, GameMode, PrivateHostOptions, PrivateJoinOptions } from "./arenaJoin.js";
 import { CORE_MODE } from "./arenaJoin.js";
+import type { Map3dId } from "./arena3d.js";
 import type { Weapon } from "./weapon.js";
 
 /**
@@ -31,17 +32,23 @@ import type { Weapon } from "./weapon.js";
  *    PlayerState, and the weapon in match summaries and stored matches.
  * 7: Sprint 8 3D mode: rooms, input and state of its own (arena3d.ts), and the
  *    mode in the answer to a room code. Classic's messages are unchanged.
+ * 8: Sprint 10 instant shots in 3D: shot messages in place of bullet start and end,
+ *    viewTick, USE and SCOPE in the 3D input, doors, unrest and scope in the 3D state,
+ *    and the map in a private 3D room's options. Classic's messages are unchanged.
  */
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 
 /** Join options for this client's protocol version. Without a weapon the player gets DEFAULT_WEAPON. */
 export function arenaJoinOptions(mode: GameMode = CORE_MODE, weapon?: Weapon): ArenaJoinOptions {
   return { protocolVersion: PROTOCOL_VERSION, mode, ...(weapon && { weapon }) };
 }
 
-/** Options for `client.create(PRIVATE_ARENA_ROOM, ...)`. The room's code then appears in `state.roomCode`. */
-export function privateHostOptions(bots: boolean, mode: GameMode = CORE_MODE, weapon?: Weapon): PrivateHostOptions {
-  return { protocolVersion: PROTOCOL_VERSION, mode, bots, ...(weapon && { weapon }) };
+/**
+ * Options for `client.create(PRIVATE_ARENA_ROOM, ...)`. The room's code then appears in `state.roomCode`.
+ * Only the 3D mode has a choice of maps; without one the server picks.
+ */
+export function privateHostOptions(bots: boolean, mode: GameMode = CORE_MODE, weapon?: Weapon, map?: Map3dId): PrivateHostOptions & { map?: Map3dId } {
+  return { protocolVersion: PROTOCOL_VERSION, mode, bots, ...(weapon && { weapon }), ...(map && { map }) };
 }
 
 /** Options for `client.joinById(roomId, ...)`, with the room id from GET /api/rooms/:code. */
@@ -148,30 +155,32 @@ export {
   Arena3dState,
   DEFAULT_GUN,
   DEFAULT_MODE,
+  Door3dState,
   FPS_MODE,
+  MAP_3D_IDS,
   MAX_AIM_PITCH,
   PRIVATE_ARENA_3D_ROOM,
   Pickup3dState,
   Player3dState,
+  SHOTS_MESSAGE,
   Zone3dState,
   arena3dJoinOptionsSchema,
   arena3dStateSchema,
-  bulletEnd3dMsgSchema,
-  bulletEnd3dSchema,
-  bulletStart3dMsgSchema,
-  bulletStart3dSchema,
   fpsModeSchema,
   gunSchema,
   input3dMsgSchema,
+  map3dIdSchema,
   modeOfRoom,
   player3dStateSchema,
   private3dHostOptionsSchema,
   private3dJoinOptionsSchema,
   roomsOf,
+  shot3dSchema,
+  shots3dMsgSchema,
   type Arena3dStateSnapshot,
-  type BulletEnd3d,
-  type BulletStart3d,
   type Gun,
   type Input3dMsg,
+  type Map3dId,
   type Player3dStateSnapshot,
+  type Shot3dMsg,
 } from "./arena3d.js";

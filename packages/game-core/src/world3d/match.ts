@@ -3,26 +3,27 @@
  * Classic's (../match.ts): use checkMatchEnd, abandonMatch and standings with this state
  * too. Here is what depends on the map: the zone, pickups and falling out.
  */
-import { GUNS_3D, PICKUP_REACH_Y, ZONE_RADII_3D } from "./constants.js";
+import { GUNS_3D, PICKUP_REACH_Y } from "./constants.js";
 import { HEALTH_PICKUP_HP, MATCH_PICKUPS, MAX_HP, PICKUP_RADIUS, PICKUP_RESPAWN_TICKS, PLAYER_RADIUS, ZONE_DAMAGE_PER_TICK, ZONE_SHRINK_INTERVAL_TICKS } from "../constants.js";
 import { eliminate, newParticipants } from "../match.js";
 import { nextRandom, type RngState } from "../rng.js";
 import type { PickupKind } from "../types.js";
 import { hasFallenOut } from "./body.js";
+import { openDoors } from "./doors.js";
 import type { Map3d } from "./map.js";
 import { BODY_MARGIN, trace, type World3d } from "./trace.js";
 import type { GameState3d, MatchState3d, Pickup3d, PlayerState3d, Vec3, Zone3d } from "./types.js";
 
 /** The zone after `elapsed` ticks of the match. */
 export function zoneAt3d(map: Map3d, elapsed: number): Zone3d {
-  const stage = Math.min(Math.floor(elapsed / ZONE_SHRINK_INTERVAL_TICKS), ZONE_RADII_3D.length - 1);
-  return { x: map.width / 2, z: map.depth / 2, radius: ZONE_RADII_3D[stage]! };
+  const stage = Math.min(Math.floor(elapsed / ZONE_SHRINK_INTERVAL_TICKS), map.zoneRadii.length - 1);
+  return { x: map.width / 2, z: map.depth / 2, radius: map.zoneRadii[stage]! };
 }
 
 /** The next shrink after `elapsed` ticks: when it comes and the radius it leaves. Null after the last one. */
-export function nextZoneShrink3d(elapsed: number): { readonly elapsed: number; readonly radius: number } | null {
+export function nextZoneShrink3d(map: Map3d, elapsed: number): { readonly elapsed: number; readonly radius: number } | null {
   const stage = Math.floor(elapsed / ZONE_SHRINK_INTERVAL_TICKS) + 1;
-  const radius = ZONE_RADII_3D[stage];
+  const radius = map.zoneRadii[stage];
   return radius === undefined ? null : { elapsed: stage * ZONE_SHRINK_INTERVAL_TICKS, radius };
 }
 
@@ -34,11 +35,11 @@ export function isOutsideZone3d(zone: Zone3d, { x, z }: { readonly x: number; re
 /** Starts a match between the players in the state. The next tick is the first one played. */
 export function startMatch3d(world: World3d, state: GameState3d): GameState3d {
   const match: MatchState3d = { startTick: state.tick, zone: zoneAt3d(world.map, 0), participants: newParticipants(state.players), pickups: [], respawns: [], nextPickupId: 1, end: null };
-  return spawnPickups(world, state, match, MATCH_PICKUPS);
+  return spawnPickups(world, { ...state, doors: openDoors(world) }, match, MATCH_PICKUPS);
 }
 
 /**
- * Once per tick, after the bullets: whoever fell out of the map is dead, the zone shrinks
+ * Once per tick, after the shots: whoever fell out of the map is dead, the zone shrinks
  * and hurts, then pickups are collected and replaced. Without a running match it changes nothing.
  */
 export function updateMatch3d(world: World3d, state: GameState3d): GameState3d {
@@ -67,7 +68,7 @@ function applyMapDamage(world: World3d, state: GameState3d, before: MatchState3d
 /** Takes HP from a living player. HP stops at 0, which kills them and ends their reload. */
 export function loseHp3d(player: PlayerState3d, damage: number): PlayerState3d {
   const hp = Math.max(0, player.hp - damage);
-  return hp > 0 ? { ...player, hp } : { ...player, hp, alive: false, reloadUntil: 0 };
+  return hp > 0 ? { ...player, hp } : { ...player, hp, alive: false, reloadUntil: 0, scopedSince: 0 };
 }
 
 function collectPickups(state: GameState3d & { match: MatchState3d }): GameState3d & { match: MatchState3d } {
@@ -118,12 +119,22 @@ function respawnPickups(world: World3d, state: GameState3d & { match: MatchState
 
 function spawnPickups(world: World3d, state: GameState3d, match: MatchState3d, kinds: readonly PickupKind[]): GameState3d {
   let { rng } = state;
+  const taken: Vec3[] = [...match.pickups];
   const spawned = kinds.map((kind, i): Pickup3d => {
-    const [place, next] = randomPickupPlace3d(world, rng, match.zone);
+    const [place, next] = freePickupPlace(world, rng, match.zone, taken) ?? randomPickupPlace3d(world, rng, match.zone);
     rng = next;
+    taken.push(place);
     return { id: match.nextPickupId + i, kind, ...place };
   });
   return { ...state, rng, match: { ...match, pickups: [...match.pickups, ...spawned], nextPickupId: match.nextPickupId + kinds.length } };
+}
+
+/** One of the map's own places that is in the zone and has no pickup yet. Undefined if there is none. */
+function freePickupPlace({ map }: World3d, rng: RngState, zone: Zone3d, taken: readonly Vec3[]): [place: Vec3, next: RngState] | undefined {
+  const free = (map.pickupPlaces ?? []).filter((place) => !isOutsideZone3d(zone, place) && !taken.some(({ x, y, z }) => x === place.x && y === place.y && z === place.z));
+  if (free.length === 0) return undefined;
+  const [roll, next] = nextRandom(rng);
+  return [free[Math.floor(roll * free.length)]!, next];
 }
 
 /**

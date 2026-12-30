@@ -1,10 +1,8 @@
-/** The 3D mode over real sockets (S8-T08, S8-T11): both kinds of room, keeping the modes apart, bullets, and coming back. */
+/** The 3D mode over real sockets (S8-T08, S8-T11): both kinds of room, keeping the modes apart, maps, shots, and coming back. */
 import {
   ARENA_3D_ROOM,
   ARENA_ROOM,
   Action3d,
-  BULLET_END_MESSAGE,
-  BULLET_START_MESSAGE,
   CORE_MODE,
   DEFAULT_MODE,
   FPS_MODE,
@@ -12,18 +10,17 @@ import {
   MAX_MESSAGE_BYTES,
   PRIVATE_ARENA_3D_ROOM,
   PRIVATE_ARENA_ROOM,
+  SHOTS_MESSAGE,
   arena3dStateSchema,
   arenaJoinOptions,
-  bulletEnd3dMsgSchema,
-  bulletStart3dMsgSchema,
   gunSchema,
   privateHostOptions,
   privateJoinOptions,
   roomsOf,
-  type BulletEnd3d,
-  type BulletStart3d,
+  shots3dMsgSchema,
   type Input3dMsg,
   type MatchPhase,
+  type Shot3dMsg,
 } from "@pragyan0000/arena-protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { tokenFor } from "./access-helpers.js";
@@ -44,12 +41,11 @@ async function enter(join: () => Promise<TestClient>): Promise<TestClient> {
   await client.waitForInitialState();
   return client;
 }
-const input = (seq: number, extra: Partial<Input3dMsg> = {}): Input3dMsg => ({ seq, move: { x: 0, z: 0 }, yaw: 0, pitch: 0, actions: 0, ...extra });
-function bulletsSeenBy(client: TestClient) {
-  const got = { starts: [] as BulletStart3d[], ends: [] as BulletEnd3d[] };
-  client.onMessage(BULLET_START_MESSAGE, (message: unknown) => got.starts.push(...bulletStart3dMsgSchema.parse(message)));
-  client.onMessage(BULLET_END_MESSAGE, (message: unknown) => got.ends.push(...bulletEnd3dMsgSchema.parse(message)));
-  return got;
+const input = (seq: number, extra: Partial<Input3dMsg> = {}): Input3dMsg => ({ seq, move: { x: 0, z: 0 }, yaw: 0, pitch: 0, actions: 0, viewTick: 0, ...extra });
+function shotsSeenBy(client: TestClient) {
+  const shots: Shot3dMsg[] = [];
+  client.onMessage(SHOTS_MESSAGE, (message: unknown) => shots.push(...shots3dMsgSchema.parse(message)));
+  return shots;
 }
 
 describe("the two modes", () => {
@@ -61,7 +57,7 @@ describe("the two modes", () => {
       await expect(server.sdk.create(roomsOf(mine).private, privateHostOptions(true, other))).rejects.toMatchObject(refused);
     }
     await expect(server.sdk.joinOrCreate(ARENA_3D_ROOM, arenaJoinOptions(FPS_MODE, "laser"))).rejects.toMatchObject(refused);
-    await expect(server.sdk.joinOrCreate(ARENA_3D_ROOM, { ...arenaJoinOptions(FPS_MODE), protocolVersion: 6 })).rejects.toMatchObject({ code: 426 });
+    await expect(server.sdk.joinOrCreate(ARENA_3D_ROOM, { ...arenaJoinOptions(FPS_MODE), protocolVersion: 7 })).rejects.toMatchObject({ code: 426 });
 
     const classic = await enter(() => server.sdk.joinOrCreate(ARENA_ROOM, arenaJoinOptions(CORE_MODE)));
     const [a, b] = [await enter(() => server.sdk.joinOrCreate(ARENA_3D_ROOM, arenaJoinOptions(DEFAULT_MODE, "smg"))), await enter(() => server.sdk.joinOrCreate(ARENA_3D_ROOM, arenaJoinOptions(DEFAULT_MODE)))];
@@ -88,6 +84,18 @@ describe("a private 3D room", () => {
   });
 });
 
+describe("the map of a room (S10-T04, S10 AC8)", () => {
+  it("is the one the host of a private room has picked, and nobody else can ask for one", async () => {
+    for (const map of ["citadel-01", "arena-3d-01"] as const) {
+      const host = await enter(() => server.sdk.create(PRIVATE_ARENA_3D_ROOM, privateHostOptions(false, FPS_MODE, "smg", map)));
+      expect(seen(host)).toMatchObject({ mapId: map, doors: map === "citadel-01" ? { foundry: { open: true }, chapel: { open: true } } : {} });
+    }
+    server.sdk.auth.token = await tokenFor();
+    await expect(server.sdk.joinOrCreate(ARENA_3D_ROOM, { ...arenaJoinOptions(FPS_MODE), map: "citadel-01" })).rejects.toMatchObject({ code: 400 });
+    await expect(server.sdk.create(PRIVATE_ARENA_3D_ROOM, { ...privateHostOptions(false, FPS_MODE), map: "nowhere" })).rejects.toMatchObject({ code: 400 });
+  });
+});
+
 describe("limits (S9-T03)", () => {
   it("remove a client that sends an oversized message, and nobody else", async () => {
     const mode = "fps-e2e-size";
@@ -102,7 +110,7 @@ describe("limits (S9-T03)", () => {
 describe("a 3D match over the network", () => {
   it("of one guest and five bots with all guns: moving, shooting, and coming back after a lost connection", { timeout: 40_000 }, async () => {
     const a = await enter(() => server.sdk.joinOrCreate(ARENA_3D_ROOM, arenaJoinOptions(FPS_MODE, "shotgun")));
-    const got = bulletsSeenBy(a);
+    const shots = shotsSeenBy(a);
     await until(a, "playing");
     const others = Object.values(seen(a).players).filter((p) => p.bot);
     expect(others).toHaveLength(5);
@@ -114,7 +122,7 @@ describe("a 3D match over the network", () => {
     await expect.poll(() => me().lastProcessedSeq).toBe(1);
     expect(me()).toMatchObject({ yaw: 1, pitch: 0.3 });
     expect(Math.abs(me().z - before.z)).toBeGreaterThan(5);
-    await expect.poll(() => got.starts.filter((b) => b.shooterId === a.sessionId).length).toBe(8);
+    await expect.poll(() => shots.find((shot) => shot.shooterId === a.sessionId)?.ends.length).toBe(8);
 
     server.cutConnection(a);
     await expect.poll(() => server.roomOf(a).clients.length).toBe(0);

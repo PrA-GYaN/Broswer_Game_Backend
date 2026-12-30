@@ -3,23 +3,33 @@
  * pure function of the state and its memory, knows the others only as they were a
  * reaction time ago, and sends the same input a human would.
  *
- * It goes where the NavMap leads, and shoots only at somebody it has a clear line to.
+ * It goes where the NavMap leads, opening doors on the way, and shoots only at somebody it
+ * has a clear line to: standing still and through the scope where its gun needs that.
  */
 import {
   ACTION_FIRE,
   ACTION_JUMP,
   ACTION_RELOAD,
+  ACTION_SCOPE,
+  ACTION_USE,
+  DOOR_COOLDOWN_TICKS,
   EYE_HEIGHT,
   GUNS_3D,
   LASER_RANGE,
   MAX_PITCH,
   PLAYER_HEIGHT,
   PLAYER_RADIUS,
+  SETTLE_PER_TICK,
   TICK_RATE,
+  doorInReach,
   isOutsideZone3d,
+  isScoped,
   nextRandom,
   nextZoneShrink3d,
+  recoilAt,
+  recoilOffset3d,
   trace,
+  worldWithDoors,
   type GameState3d,
   type MatchState3d,
   type PlayerId,
@@ -32,7 +42,7 @@ import {
 import type { Input3dMsg } from "@pragyan0000/arena-protocol";
 import type { BotDifficulty } from "./difficulty.js";
 import { steerTo, type NavMap } from "./nav.js";
-import { TACTICS_3D, flightOf3d } from "./weapons.js";
+import { TACTICS_3D } from "./weapons.js";
 
 const SHRINK_WARNING_TICKS = 6 * TICK_RATE;
 const ZONE_MARGIN = 2 * PLAYER_RADIUS;
@@ -51,6 +61,13 @@ const HUNT_TICKS = 1.5 * TICK_RATE;
 const REGROUP_TICKS = 3 * TICK_RATE;
 /** Neighbouring places on a ramp are 20 apart in height. More than this is another level. */
 const MAX_CLIMB = 30;
+/** Ticks it takes to stand steady after running. */
+const SETTLE_TICKS = 1 / SETTLE_PER_TICK;
+/** A sniper goes to a raised spot this near, gives up on the way after 10 s, looks out for 2 s, and then not again for 20 s. */
+const PERCH_DISTANCE = 900;
+const PERCH_WALK_TICKS = 10 * TICK_RATE;
+const PERCH_WAIT_TICKS = 2 * TICK_RATE;
+const PERCH_PAUSE_TICKS = 20 * TICK_RATE;
 /** The parts of a body a bot looks for, above the feet. */
 const VISIBLE_AT = [PLAYER_HEIGHT / 2, PLAYER_HEIGHT - 10];
 
@@ -80,6 +97,11 @@ export interface BotMemory3d {
   readonly huntUntil: number;
   /** Until then it goes to the centre, unless it sees somebody. */
   readonly regroupUntil: number;
+  /** The raised spot it is going to or standing on, until when, and from when on it may look for another. */
+  readonly perch: number | undefined;
+  readonly perchUntil: number;
+  readonly perchAgainAt: number;
+  readonly onPerch: boolean;
 }
 
 export function createBotMemory3d(id: PlayerId, matchSeed: number, difficulty: BotDifficulty): BotMemory3d {
@@ -106,6 +128,10 @@ export function createBotMemory3d(id: PlayerId, matchSeed: number, difficulty: B
     detourUntil: 0,
     huntUntil: 0,
     regroupUntil: 0,
+    perch: undefined,
+    perchUntil: 0,
+    perchAgainAt: 0,
+    onPerch: false,
   });
 }
 
@@ -113,9 +139,9 @@ function withNextShot(memory: BotMemory3d): BotMemory3d {
   const [side, afterSide] = nextRandom(memory.rng);
   const [up, afterUp] = nextRandom(afterSide);
   const [delay, rng] = nextRandom(afterUp);
-  const { aimError, fireDelayTicks } = memory.difficulty;
+  const { aimError3d, fireDelayTicks } = memory.difficulty;
   // People aim up and down better than sideways: targets run, and rarely jump.
-  return { ...memory, rng, aimOffset: { yaw: (2 * side - 1) * aimError, pitch: ((2 * up - 1) * aimError) / 2 }, fireDelay: Math.floor(delay * (fireDelayTicks + 1)) };
+  return { ...memory, rng, aimOffset: { yaw: (2 * side - 1) * aimError3d, pitch: ((2 * up - 1) * aimError3d) / 2 }, fireDelay: Math.floor(delay * (fireDelayTicks + 1)) };
 }
 
 /** The input of one bot for the tick after `state`, and its memory for the next call. Undefined once it is out. */
@@ -125,23 +151,36 @@ export function decide3d(world: World3d, nav: NavMap, state: GameState3d, before
   const tick = state.tick + 1;
   let memory: BotMemory3d = { ...before, seen: [...before.seen, state].slice(-(before.reactionTicks + 1)) };
 
-  const { target, visible } = chooseTarget(world, memory.seen[0]!, self);
+  const known = memory.seen[0]!;
+  const { target, visible } = chooseTarget(worldWithDoors(world, known.doors), known, self);
   const seen = visible ? target : undefined;
-  const [moved, { move, jump }] = go(nav, state, memory, self, target, visible, tick);
-  memory = moved;
-  let actions = jump ? ACTION_JUMP : 0;
-
   const gun = GUNS_3D[self.weapon];
   const tactics = TACTICS_3D[self.weapon];
+  const away = seen ? distance(self, seen) : Infinity;
+
+  // The gun is ready at fireAt. Where it needs a steady hand, the bot stops a moment earlier.
+  const inRange = away <= tactics.fire && self.reloadUntil <= tick;
+  const fireAt = self.fireReadyAt + Math.floor(memory.fireDelay * Math.min(1, gun.fireIntervalTicks / 10));
+  const steady = away > tactics.steadyBeyond;
+  const stops = inRange && steady && self.grounded && tick >= fireAt - SETTLE_TICKS;
+  let steps: Steps = { move: { x: 0, z: 0 }, jump: false };
+  if (stops) memory = { ...memory, stuckTicks: 0 };
+  else [memory, steps] = go(world, nav, state, memory, self, target, visible, tick);
+  const { move, jump } = steps;
+  let actions = jump ? ACTION_JUMP : 0;
+  if (gun.scope && seen && inRange) actions |= ACTION_SCOPE;
+  if (memory.goal !== undefined && doorInTheWay(world, state, self, nav.places[memory.goal]!, tick)) actions |= ACTION_USE;
+
   let { yaw, pitch } = self;
   if (seen) {
-    const away = distance(self, seen);
     const aim = aimAt(self, seen, memory.reactionTicks);
-    const scale = Math.min(1, LASER_RANGE / away);
-    yaw = wrapAngle(aim.yaw + memory.aimOffset.yaw * scale);
-    pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, aim.pitch + memory.aimOffset.pitch * scale));
-    const delay = Math.floor(memory.fireDelay * Math.min(1, gun.fireIntervalTicks / 10));
-    if (away <= tactics.fire && tick >= self.fireReadyAt + delay && tick >= self.reloadUntil) {
+    const scale = tactics.care * Math.min(1, Math.sqrt(LASER_RANGE / away));
+    const climbed = recoilOffset3d(self.weapon, recoilAt(gun, self, tick));
+    const held = memory.difficulty.recoilControl;
+    yaw = wrapAngle(aim.yaw + memory.aimOffset.yaw * scale - held * climbed.yaw);
+    pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, aim.pitch + memory.aimOffset.pitch * scale - held * climbed.pitch));
+    const isSteady = !steady || (stops && self.unrest <= SETTLE_PER_TICK && (!gun.scope || isScoped(self, tick)));
+    if (inRange && tick >= fireAt && isSteady) {
       actions |= ACTION_FIRE;
       memory = withNextShot(memory);
     }
@@ -150,7 +189,7 @@ export function decide3d(world: World3d, nav: NavMap, state: GameState3d, before
     yaw = Math.atan2(move.z, move.x);
     pitch = 0;
   }
-  const quiet = !seen || distance(self, seen) > tactics.fire;
+  const quiet = !seen || away > tactics.fire;
   if (quiet && self.reloadUntil === 0 && self.ammo < RELOAD_BELOW * gun.magazine) actions |= ACTION_RELOAD;
 
   if (seen && seen.fireReadyAt > memory.noticedShot) {
@@ -164,7 +203,8 @@ export function decide3d(world: World3d, nav: NavMap, state: GameState3d, before
   }
 
   const seq = memory.seq + 1;
-  return [{ seq, move, yaw, pitch, actions }, { ...memory, seq, last: { x: self.x, y: self.y, z: self.z } }];
+  // It has allowed for its reaction time itself, so nothing is to be rewound.
+  return [{ seq, move, yaw, pitch, actions, viewTick: tick }, { ...memory, seq, last: { x: self.x, y: self.y, z: self.z } }];
 }
 
 /** The nearest enemy in sight, or else the nearest one, to go and look for. */
@@ -179,18 +219,19 @@ function hasLineTo(world: World3d, self: Vec3, enemy: Vec3): boolean {
   return VISIBLE_AT.some((height) => trace(world.forPoints, eye, { x: enemy.x - eye.x, y: enemy.y + height - eye.y, z: enemy.z - eye.z }, 0) === null);
 }
 
-/** Ahead of a running target, and above it by what the bullet falls on the way. */
+/** At the middle of the body, where a running target will be in the tick of the shot. */
 function aimAt(self: PlayerState3d, target: PlayerState3d, reactionTicks: number): { yaw: number; pitch: number } {
-  let flight = flightOf3d(self.weapon, distance(self, target));
-  let [dx, dz] = [0, 0];
-  for (let i = 0; i < 2; i++) {
-    const ahead = reactionTicks + flight.ticks;
-    dx = target.x + target.vx * ahead - self.x;
-    dz = target.z + target.vz * ahead - self.z;
-    flight = flightOf3d(self.weapon, Math.sqrt(dx * dx + dz * dz + (target.y - self.y) ** 2));
-  }
-  const up = target.y + PLAYER_HEIGHT / 2 - (self.y + EYE_HEIGHT) + flight.drop;
+  const dx = target.x + target.vx * (reactionTicks + 1) - self.x;
+  const dz = target.z + target.vz * (reactionTicks + 1) - self.z;
+  const up = target.y + PLAYER_HEIGHT / 2 - (self.y + EYE_HEIGHT);
   return { yaw: Math.atan2(dz, dx), pitch: Math.atan2(up, Math.sqrt(dx * dx + dz * dz)) };
+}
+
+/** Whether the next place is behind a closed door that it can open now. The ways are those with all doors open. */
+function doorInTheWay(world: World3d, { doors }: GameState3d, self: Vec3, goal: Vec3, tick: number): boolean {
+  const i = world.map.doors.findIndex(({ min, max }) => goal.x > min.x - PLAYER_RADIUS && goal.x < max.x + PLAYER_RADIUS && goal.z > min.z - PLAYER_RADIUS && goal.z < max.z + PLAYER_RADIUS);
+  const door = doors[i];
+  return door !== undefined && !door.open && tick >= door.changedAt + DOOR_COOLDOWN_TICKS && doorInReach(world, self) === i;
 }
 
 interface Steps {
@@ -199,7 +240,7 @@ interface Steps {
 }
 
 /** Where to go, most urgent first: into the zone, to a health pickup, to or around the target, to the centre. */
-function go(nav: NavMap, state: GameState3d, before: BotMemory3d, self: PlayerState3d, target: PlayerState3d | undefined, visible: boolean, tick: number): [BotMemory3d, Steps] {
+function go(world: World3d, nav: NavMap, state: GameState3d, before: BotMemory3d, self: PlayerState3d, target: PlayerState3d | undefined, visible: boolean, tick: number): [BotMemory3d, Steps] {
   let memory = before;
   // In the air there is nothing to decide.
   if (!self.grounded) return [{ ...memory, stuckTicks: 0 }, { move: memory.goal === undefined ? { x: 0, z: 0 } : steerTo(self, nav.places[memory.goal]!), jump: false }];
@@ -218,7 +259,7 @@ function go(nav: NavMap, state: GameState3d, before: BotMemory3d, self: PlayerSt
 
   const { match } = state;
   const centre = () => nav.placeAt({ x: nav.centre.x, y: PLAYER_HEIGHT, z: nav.centre.z });
-  const zone = match && safeZone(match, tick);
+  const zone = match && safeZone(world, match, tick);
   if (match && zone) {
     if (isOutsideZone3d(zone, self)) return follow(nav, { ...memory, regroupUntil: tick + REGROUP_TICKS }, self, here, centre(), tick);
     const health = self.hp < memory.difficulty.healthSeekHp ? nearestHealth(match, zone, self) : undefined;
@@ -226,7 +267,12 @@ function go(nav: NavMap, state: GameState3d, before: BotMemory3d, self: PlayerSt
   }
   if (!target || (!visible && tick < memory.regroupUntil)) return follow(nav, memory, self, here, centre(), tick);
 
-  const { approach, retreat } = TACTICS_3D[self.weapon];
+  const { approach, retreat, climbs } = TACTICS_3D[self.weapon];
+  if (climbs) {
+    const [perched, up] = perch(nav, memory, self, here, target, visible, zone || undefined, tick);
+    memory = perched;
+    if (up) return [memory, up];
+  }
   const away = distance(self, target);
   if (!visible) memory = { ...memory, huntUntil: tick + HUNT_TICKS };
   if (!visible || away > approach || (tick < memory.huntUntil && away > approach / 3)) {
@@ -255,6 +301,27 @@ function go(nav: NavMap, state: GameState3d, before: BotMemory3d, self: PlayerSt
   // A dead end: closer to the target for a while, and then the other way round.
   if (best === undefined) return [{ ...memory, strafe: memory.strafe === 1 ? -1 : 1, huntUntil: tick + HUNT_TICKS, goal: here, stuckTicks: 0 }, { move: steerTo(self, nav.places[here]!), jump: false }];
   return walkTo(nav, memory, self, here, best, tick);
+}
+
+/** To a raised spot near by, for a look around, while nobody is in sight. No steps if it has none in mind. */
+function perch(nav: NavMap, before: BotMemory3d, self: PlayerState3d, here: number, target: PlayerState3d, visible: boolean, zone: Zone3d | undefined, tick: number): [BotMemory3d, Steps?] {
+  let memory = before;
+  const usable = (place: Vec3) => !zone || !isOutsideZone3d(zone, place);
+  if (visible) return [memory];
+  if (memory.perch === undefined && tick >= memory.perchAgainAt) {
+    // Of those near by, the one closest to the target: that is the edge towards them.
+    let best: number | undefined;
+    for (const i of nav.raised) {
+      const place = nav.places[i]!;
+      if (distance(self, place) < PERCH_DISTANCE && usable(place) && (best === undefined || distance(target, place) < distance(target, nav.places[best]!))) best = i;
+    }
+    memory = { ...memory, perch: best, perchUntil: tick + PERCH_WALK_TICKS, perchAgainAt: tick + PERCH_PAUSE_TICKS, onPerch: false };
+  }
+  if (memory.perch === undefined) return [memory];
+  if (tick >= memory.perchUntil || !usable(nav.places[memory.perch]!)) return [{ ...memory, perch: undefined }];
+  if (here !== memory.perch) return follow(nav, memory, self, here, memory.perch, tick);
+  if (!memory.onPerch) memory = { ...memory, onPerch: true, perchUntil: tick + PERCH_WAIT_TICKS };
+  return [{ ...memory, stuckTicks: 0 }, { move: steerTo(self, nav.places[here]!), jump: false }];
 }
 
 /** Whether the next step on the way to a place is out of the zone. */
@@ -288,9 +355,9 @@ function walkTo(nav: NavMap, memory: BotMemory3d, self: PlayerState3d, here: num
 }
 
 /** The zone to stay in: the next one when the shrink is near, and a little smaller than it really is. */
-function safeZone(match: MatchState3d, tick: number): Zone3d {
+function safeZone({ map }: World3d, match: MatchState3d, tick: number): Zone3d {
   const elapsed = tick - match.startTick;
-  const shrink = nextZoneShrink3d(elapsed);
+  const shrink = nextZoneShrink3d(map, elapsed);
   const radius = shrink && shrink.elapsed - elapsed <= SHRINK_WARNING_TICKS ? shrink.radius : match.zone.radius;
   return { ...match.zone, radius: radius - ZONE_MARGIN };
 }

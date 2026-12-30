@@ -68,8 +68,8 @@ describe("PositionHistory (S3-T05)", () => {
   const at = (x: number): Hitbox[] => [{ id: "a", x, y: 0, radius: 20 }];
 
   it("keeps the last 12 ticks and forgets older ones", () => {
-    const history = new PositionHistory();
-    expect(history.at(5)).toEqual([]);
+    const history = new PositionHistory<readonly Hitbox[]>();
+    expect(history.at(5)).toBeUndefined();
     for (let tick = 1; tick <= 100; tick++) history.record(tick, at(tick));
     expect(HISTORY_TICKS).toBe(12);
     expect(history.size).toBe(12);

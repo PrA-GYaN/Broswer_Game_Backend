@@ -12,9 +12,10 @@ import {
   Action3d,
   FPS_MODE,
   PRIVATE_ARENA_3D_ROOM,
+  SHOTS_MESSAGE,
   arena3dStateSchema,
-  bulletStart3dMsgSchema,
-  type BulletStart3d,
+  shots3dMsgSchema,
+  type Shot3dMsg,
   Action,
   ARENA_ROOM,
   BULLET_START_MESSAGE,
@@ -165,8 +166,8 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
     const room = await (await clientOf(`solo3d-${Date.now()}`)).joinOrCreate(ARENA_3D_ROOM, arenaJoinOptions(mode, "smg"));
     const friend = await clientOf("a");
     const hosted = await friend.create(PRIVATE_ARENA_3D_ROOM, privateHostOptions(false, mode));
-    const bullets: BulletStart3d[] = [];
-    room.onMessage(BULLET_START_MESSAGE, (message: unknown) => bullets.push(...bulletStart3dMsgSchema.parse(message)));
+    const shots: Shot3dMsg[] = [];
+    room.onMessage(SHOTS_MESSAGE, (message: unknown) => shots.push(...shots3dMsgSchema.parse(message)));
     room.onMessage(PING_MESSAGE, ({ id }: { id: number }) => room.send(PONG_MESSAGE, { id }));
     const seen = (of: typeof room) => arena3dStateSchema.safeParse(of.state?.toJSON?.()).data;
     try {
@@ -176,8 +177,8 @@ describe("arena room through RedisPresence + RedisDriver (S1)", () => {
 
       await expect.poll(() => seen(room)?.phase, { timeout: 20_000 }).toBe("playing");
       expect(Object.values(seen(room)!.players).filter((p) => p.bot)).toHaveLength(5);
-      room.send(INPUT_MESSAGE, { seq: 1, move: { x: 0, z: 0 }, yaw: 0, pitch: 0, actions: Action3d.FIRE });
-      await expect.poll(() => bullets.filter((b) => b.shooterId === room.sessionId).length).toBe(1);
+      room.send(INPUT_MESSAGE, { seq: 1, move: { x: 0, z: 0 }, yaw: 0, pitch: 0, actions: Action3d.FIRE, viewTick: 0 });
+      await expect.poll(() => shots.filter((shot) => shot.shooterId === room.sessionId).length).toBe(1);
       const { fps } = (await (await read("/stats")).json()) as { fps?: { ticks: number } };
       expect(fps?.ticks).toBeGreaterThan(0);
     } finally {

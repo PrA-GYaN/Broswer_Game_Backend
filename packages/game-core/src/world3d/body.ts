@@ -21,10 +21,11 @@ export function spawnBody(world: World3d, id: string, spawn: number): Body {
 /**
  * Moves one player for one input. The speed along the ground is the same on ramps, in the
  * air and on the flat, and never above PLAYER_SPEED. A jump needs ground under the feet.
+ * `pace` is the part of that speed they have, for somebody who is slowed down.
  */
-export function moveBody(world: World3d, body: Body, input: PlayerInput3d): Body {
+export function moveBody(world: World3d, body: Body, input: PlayerInput3d, pace = 1): Body {
   let { y } = body;
-  const move = cappedMove(input);
+  const move = cappedMove(input, pace);
   // Where the ground is, if they still stand on it: it may slope down, or have ended.
   const ground = body.grounded ? trace(world.forBodies, body, { x: 0, y: -GROUND_SNAP, z: 0 }, BODY_MARGIN) : null;
   if (ground) y -= GROUND_SNAP * ground.at;
@@ -125,10 +126,10 @@ function along(normal: Vec3, { x, z }: { readonly x: number; readonly z: number 
 }
 
 /** The input's direction at running speed. No direction is faster than another. */
-function cappedMove({ move }: PlayerInput3d): { x: number; z: number } {
+function cappedMove({ move }: PlayerInput3d, pace: number): { x: number; z: number } {
   const x = finiteOr(move.x, 0);
   const z = finiteOr(move.z, 0);
-  const speed = PLAYER_SPEED / Math.max(1, Math.sqrt(x * x + z * z));
+  const speed = (pace * PLAYER_SPEED) / Math.max(1, Math.sqrt(x * x + z * z));
   return { x: x * speed, z: z * speed };
 }
 

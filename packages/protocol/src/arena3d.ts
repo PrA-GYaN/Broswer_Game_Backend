@@ -40,14 +40,28 @@ export type Gun = z.infer<typeof gunSchema>;
 /** For a join that names no weapon. */
 export const DEFAULT_GUN: Gun = "pistol";
 
+/** The maps of this mode, by their ids in game-core (MAPS_3D). `state.mapId` says which one a room plays on. */
+export const MAP_3D_IDS = ["arena-3d-01", "citadel-01"] as const;
+export const map3dIdSchema = z.enum(MAP_3D_IDS);
+export type Map3dId = z.infer<typeof map3dIdSchema>;
+
 const gun = gunSchema.optional();
 export const arena3dJoinOptionsSchema = z.strictObject({ protocolVersion: z.number().int(), mode: fpsModeSchema, weapon: gun });
-export const private3dHostOptionsSchema = z.strictObject({ protocolVersion: z.number().int(), mode: fpsModeSchema, bots: z.boolean(), weapon: gun });
+/** Only the host of a private room picks a map. Everybody else plays on the one the server has drawn. */
+export const private3dHostOptionsSchema = z.strictObject({ protocolVersion: z.number().int(), mode: fpsModeSchema, bots: z.boolean(), weapon: gun, map: map3dIdSchema.optional() });
 export const private3dJoinOptionsSchema = z.strictObject({ protocolVersion: z.number().int(), code: roomCodeSchema, weapon: gun });
 
 /** Bits of Input3dMsg.actions. FIRE and RELOAD are Classic's; there is no dash and no shield. */
-export const Action3d = { FIRE: Action.FIRE, RELOAD: Action.RELOAD, JUMP: 16 } as const;
-export const ALL_ACTIONS_3D = Action3d.FIRE | Action3d.RELOAD | Action3d.JUMP;
+export const Action3d = {
+  FIRE: Action.FIRE,
+  RELOAD: Action.RELOAD,
+  JUMP: 16,
+  /** Opens or closes the door whose switch is in reach. Send it once per press. */
+  USE: 32,
+  /** In every input for as long as the sniper looks through the scope. */
+  SCOPE: 64,
+} as const;
+export const ALL_ACTIONS_3D = Action3d.FIRE | Action3d.RELOAD | Action3d.JUMP | Action3d.USE | Action3d.SCOPE;
 /** The steepest aim up or down, in radians. The same as game-core's MAX_PITCH. */
 export const MAX_AIM_PITCH = 1.55;
 
@@ -67,42 +81,45 @@ export const input3dMsgSchema = z.strictObject({
     .min(0)
     .max(ALL_ACTIONS_3D)
     .refine((bits) => (bits & ~ALL_ACTIONS_3D) === 0, "has an action that the 3D mode doesn't have"),
+  /**
+   * The serverTick at which the client was drawing the others, rounded to a whole tick, as in
+   * Classic. A shot is judged against where they and the doors were then, within a limit.
+   */
+  viewTick: uint32(),
 });
 export type Input3dMsg = z.infer<typeof input3dMsgSchema>;
 
 const finite = () => z.number().refine(Number.isFinite, "must be finite");
 const place = { x: finite(), y: finite(), z: finite() };
 
-/**
- * A new bullet, in the BULLET_START_MESSAGE of a 3D room. At serverTick `n` it is at
- * `bulletAt3d(weapon, start, start, n - tick + headStart)` (game-core), until its end arrives.
- * After a reconnection the bullets in flight come once more, with the same ids, from where they are then.
- */
-export const bulletStart3dSchema = z.strictObject({
+/** The shots of one tick in a 3D room, which are over in that tick. */
+export const SHOTS_MESSAGE = "shots";
+export const shot3dSchema = z.strictObject({
+  /** Higher for a later shot. */
   id: uint32(),
+  tick: uint32(),
   shooterId: z.string(),
   weapon: gunSchema,
-  ...place,
-  /** Units it flies in the first tick from there, spread included. */
-  vx: finite(),
-  vy: finite(),
-  vz: finite(),
-  tick: uint32(),
-  headStart: z.number().int().min(0).max(3),
+  /** The shooter's eye. */
+  from: z.strictObject(place),
+  /** Where each pellet ended: 8 for the shotgun, and 1 for the others. */
+  ends: z
+    .array(
+      z.strictObject({
+        ...place,
+        /** `solid`: a wall, the floor or a closed door. `none`: it left the map. */
+        hit: z.enum(["player", "solid", "none"]),
+        targetId: z.string().nullable(),
+        part: z.enum(["head", "body", "legs"]).nullable(),
+        /** Where it went into thin wood on the way, if it did. */
+        through: z.strictObject(place).nullable(),
+      }),
+    )
+    .min(1)
+    .max(8),
 });
-export type BulletStart3d = z.infer<typeof bulletStart3dSchema>;
-export const bulletStart3dMsgSchema = z.array(bulletStart3dSchema).min(1);
-
-export const bulletEnd3dSchema = z.strictObject({
-  id: uint32(),
-  tick: uint32(),
-  /** `wall`: anything solid, the floor too. */
-  reason: z.enum(["hit", "wall", "range", "match_end"]),
-  ...place,
-  targetId: z.string().nullable(),
-});
-export type BulletEnd3d = z.infer<typeof bulletEnd3dSchema>;
-export const bulletEnd3dMsgSchema = z.array(bulletEnd3dSchema).min(1);
+export type Shot3dMsg = z.infer<typeof shot3dSchema>;
+export const shots3dMsgSchema = z.array(shot3dSchema).min(1);
 
 export const Player3dState = schema(
   {
@@ -126,6 +143,10 @@ export const Player3dState = schema(
     ammo: t.uint8().default(0),
     reloadUntil: t.uint32().default(0),
     recoil: t.float64().default(0),
+    /** From 1 when running or in the air to 0 when steady: what it adds to the spread is in game-core (spreadOf). */
+    unrest: t.float64().default(0),
+    /** The tick since which they look through the scope, or 0. */
+    scopedSince: t.uint32().default(0),
   },
   "Player3dState",
 );
@@ -142,6 +163,10 @@ export type Zone3dState = SchemaType<typeof Zone3dState>;
 export const Pickup3dState = schema({ kind: t.string<PickupKind>().default("health"), x: t.float64().default(0), y: t.float64().default(0), z: t.float64().default(0) }, "Pickup3dState");
 export type Pickup3dState = SchemaType<typeof Pickup3dState>;
 
+/** By the id of the door in the map. A closed door is solid. */
+export const Door3dState = schema({ open: t.boolean().default(true), changedAt: t.uint32().default(0) }, "Door3dState");
+export type Door3dState = SchemaType<typeof Door3dState>;
+
 /** The fields mean the same as in ArenaState. */
 export const Arena3dState = schema(
   {
@@ -156,6 +181,7 @@ export const Arena3dState = schema(
     roomCode: t.string().default(""),
     zone: t.ref(Zone3dState),
     pickups: t.map(Pickup3dState),
+    doors: t.map(Door3dState),
     scores: t.map(ScoreState),
   },
   "Arena3dState",
@@ -182,6 +208,8 @@ export const player3dStateSchema = z.strictObject({
   ammo: uint(0xff),
   reloadUntil: uint(UINT32_MAX),
   recoil: finite().min(0),
+  unrest: finite().min(0).max(1),
+  scopedSince: uint(UINT32_MAX),
 });
 export type Player3dStateSnapshot = z.infer<typeof player3dStateSchema>;
 
@@ -197,6 +225,7 @@ export const arena3dStateSchema = z.strictObject({
   roomCode: z.union([z.literal(""), roomCodeSchema]),
   zone: z.strictObject({ x: finite(), z: finite(), radius: finite().min(0), nextRadius: finite().min(0), shrinksAt: uint(UINT32_MAX) }),
   pickups: z.record(z.string(), z.strictObject({ kind: z.enum(PICKUP_KINDS), ...place })),
+  doors: z.record(z.string(), z.strictObject({ open: z.boolean(), changedAt: uint(UINT32_MAX) })),
   scores: z.record(z.string(), scoreStateSchema),
 });
 export type Arena3dStateSnapshot = z.infer<typeof arena3dStateSchema>;

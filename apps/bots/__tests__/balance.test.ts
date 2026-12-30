@@ -1,6 +1,6 @@
 /** The balance run (S7-T11). The report itself comes from `pnpm balance`; here a small one shows that it can be trusted. */
 import { BOT_DIFFICULTIES } from "@arena/bot-brain";
-import { WEAPON_IDS, hashState } from "@pragyan0000/arena-game-core";
+import { MAPS_3D, WEAPON_IDS, hashState } from "@pragyan0000/arena-game-core";
 import { describe, expect, it } from "vitest";
 import { MAX_FAIR_SHARE, mixedWeapons, playMatch, runBalance } from "../src/balance.js";
 
@@ -32,12 +32,15 @@ describe("the balance run", () => {
     expect(MAX_FAIR_SHARE).toBe(1.5);
   });
 
-  it("knows the 3D mode too, with its four guns and none of them far too strong (S9-T04)", { timeout: 60_000 }, () => {
-    const { weapons, refused, balanced } = runBalance({ mode: "fps", matches: 100, seed: 9_000, players: 6, difficulty: "normal" });
+  it.each([...MAPS_3D])("knows the 3D mode too: on $name none of its four guns is far too strong (S9-T04, S10-T14)", { timeout: 60_000 }, (map) => {
+    const { weapons, spawns, refused } = runBalance({ mode: "fps", map, matches: 100, seed: 9_000, players: 6, difficulty: "normal" });
     expect(weapons.map((w) => [w.weapon, w.seats])).toEqual(["pistol", "smg", "shotgun", "sniper"].map((gun) => [gun, 150]));
     expect(refused).toBe(0);
-    expect(balanced).toBe(true);
-    // Nor far too weak, as the sniper was.
-    for (const w of weapons) expect(w.fairShare).toBeGreaterThan(0.5);
+    // Within what chance does to 100 matches. `pnpm balance` with 1000 of them applies MAX_FAIR_SHARE.
+    for (const w of weapons) expect(w.fairShare).toBeGreaterThan(0.4);
+    for (const w of weapons) expect(w.fairShare).toBeLessThan(1.8);
+    expect(spawns.map((s) => s.spawn)).toEqual(map.spawns.map((_, i) => i));
+    expect(spawns.reduce((sum, s) => sum + s.seats, 0)).toBe(600);
+    expect(spawns.reduce((sum, s) => sum + s.wins, 0)).toBeCloseTo(100, 6);
   });
 });

@@ -1,28 +1,23 @@
-/** The 3D map, players and bullets in it (Sprint 8, first part). */
+/** The 3D map, players and shots in it (Sprint 8, first part). */
 import { describe, expect, it } from "vitest";
 import {
   ACTION_JUMP,
   ARENA_3D,
-  EYE_HEIGHT,
-  GUNS_3D,
   JUMP_SPEED,
   MAX_FALL_SPEED,
   MAX_PITCH,
   PLAYER_HEIGHT,
   PLAYER_RADIUS,
   PLAYER_SPEED,
-  advanceBullets3d,
   createWorld3d,
-  fireGun3d,
+  eyeOf,
+  firePellet,
   hasFallenOut,
   moveBody,
   nextRandom,
   separateBodies,
   spawnBody,
   type Body,
-  type Bullet3d,
-  type BulletEnd3d,
-  type GunId,
   type Map3d,
   type MapSolid,
   type PlayerInput3d,
@@ -276,19 +271,16 @@ describe("nothing goes through the map", () => {
     for (const y of [0, 50, 100, 120]) expect(visited).toContain(y);
   });
 
-  it("a fall is never faster than MAX_FALL_SPEED, and a bullet at 100 times the highest speed still stops at a thin wall", () => {
-    const thin = worldOf(FLOOR, block([500, 501], [0, 200], [-500, 500]));
+  it("a fall is never faster than MAX_FALL_SPEED", () => {
     // Falling is the only speed that a player's state carries from one tick to the next.
     const floor = worldOf(block([-50, 50], [0, 1], [-50, 50]));
     expect(run(floor, body({ y: 30, vy: -100 * MAX_FALL_SPEED, grounded: false }), 1, input()).at(-1)!.y).toBeCloseTo(1, 1);
-    const fast: Bullet3d = { id: 1, shooterId: "a", weapon: "sniper", x: 0, y: 50, z: 0, vx: 7500, vy: 0, vz: 0, travelled: 0 };
-    expect(advanceBullets3d(thin, [fast], [], []).ended).toMatchObject([{ reason: "wall", x: 500 }]);
   });
 
-  it("bullets fired in all directions never cross a solid", () => {
+  it("shots fired in all directions never cross a solid", () => {
     const draw = random(11);
-    const hits = (from: Vec3, to: Vec3) => {
-      // Sampled every unit, independently of the planes.
+    // Sampled every unit, independently of the planes.
+    const crossed = (from: Vec3, to: Vec3) => {
       const length = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
       for (let d = 1; d < length - 1; d++) {
         const at = { x: from.x + ((to.x - from.x) * d) / length, y: from.y + ((to.y - from.y) * d) / length, z: from.z + ((to.z - from.z) * d) / length };
@@ -296,156 +288,29 @@ describe("nothing goes through the map", () => {
       }
       return null;
     };
-    const reasons = new Map<string, number>();
+    let walls = 0;
+    // Crates are wood, but too thick to shoot through.
     for (let i = 0; i < 400; i++) {
-      const shooter = { ...spawnBody(arena, "a", i), yaw: (draw() * 2 - 1) * Math.PI, pitch: (draw() - 0.5) * 0.6 };
-      let flying: Bullet3d[] = fireGun3d(shooter, "sniper", 0, { seed: i }, i).fired;
-      while (flying.length > 0) {
-        const from = flying[0]!;
-        const next = advanceBullets3d(arena, flying, [], []);
-        const to = next.flying[0] ?? next.ended[0]!;
-        if (hits(from, to)) expect.fail(`bullet ${i} went through something between ${JSON.stringify(from)} and ${JSON.stringify(to)}`);
-        for (const { reason } of next.ended) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
-        flying = next.flying;
-      }
+      const from = eyeOf(spawnBody(arena, "a", i));
+      const [yaw, pitch] = [(draw() * 2 - 1) * Math.PI, (draw() - 0.5) * 0.6];
+      const end = firePellet(arena.forPoints, "sniper", from, { x: Math.cos(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: Math.sin(yaw) * Math.cos(pitch) }, []);
+      if (end.hit === "solid") walls++;
+      const to = end.hit === "solid" ? end : { x: from.x + (end.x - from.x) / 4, y: from.y + (end.y - from.y) / 4, z: from.z + (end.z - from.z) / 4 };
+      if (end.through === null && crossed(from, to)) expect.fail(`shot ${i} went through something between ${JSON.stringify(from)} and ${JSON.stringify(to)}`);
     }
-    expect(reasons.get("wall")).toBeGreaterThan(200);
-    expect(reasons.get("range")).toBeGreaterThan(0);
-  });
-});
-
-describe("bullets", () => {
-  const open = worldOf(block([-5000, 5000], [-5000, -4990], [-5000, 5000]));
-  /** Flies until it ends, against players who stand still. Without spread. */
-  function shoot(weapon: GunId, pitch: number, targets: Body[] = [], world = open): { path: Vec3[]; end: BulletEnd3d } {
-    const { speed } = GUNS_3D[weapon];
-    let flying: Bullet3d[] = [{ id: 1, shooterId: "a", weapon, x: 0, y: EYE_HEIGHT, z: 0, vx: Math.cos(pitch) * speed, vy: Math.sin(pitch) * speed, vz: 0, travelled: 0 }];
-    const path: Vec3[] = [];
-    for (;;) {
-      path.push(flying[0]!);
-      const next = advanceBullets3d(world, flying, targets, targets);
-      if (next.ended[0]) return { path, end: next.ended[0] };
-      flying = next.flying;
-    }
-  }
-
-  it("slow down and drop further with every tick, and end at the gun's range", () => {
-    for (const weapon of ["pistol", "smg", "shotgun", "sniper"] as const) {
-      const { path, end } = shoot(weapon, 0);
-      const steps = path.slice(1).map((p, i) => ({ dx: p.x - path[i]!.x, dy: p.y - path[i]!.y }));
-      for (const [i, step] of steps.slice(1).entries()) {
-        expect(step.dx).toBeLessThan(steps[i]!.dx);
-        expect(step.dy).toBeLessThan(steps[i]!.dy);
-      }
-      expect(end).toMatchObject({ reason: "range", targetId: null, damage: 0 });
-      expect(end.x).toBeGreaterThan(GUNS_3D[weapon].range * 0.95);
-      expect(end.x).toBeLessThan(GUNS_3D[weapon].range);
-      expect(EYE_HEIGHT - end.y).toBeGreaterThan(20);
-    }
-  });
-
-  it.each(["pistol", "sniper"] as const)("from a %s only reach a distant target when aimed above it", (weapon) => {
-    const distance = GUNS_3D[weapon].range - 30;
-    const target = body({ id: "b", x: distance });
-    const at = (height: number) => Math.atan2(height - EYE_HEIGHT, distance);
-    // At the middle of the body, it flies past below. Close up the same aim hits.
-    expect(shoot(weapon, at(PLAYER_HEIGHT / 2), [target]).end.reason).toBe("range");
-    expect(shoot(weapon, at(PLAYER_HEIGHT / 2), [body({ id: "b", x: 200 })]).end.reason).toBe("hit");
-    expect(shoot(weapon, at(PLAYER_HEIGHT + 25), [target]).end).toMatchObject({ reason: "hit", targetId: "b" });
-  });
-
-  it("hit the body: not above the head, not beside it, not past its round ends", () => {
-    const at = (y: number, z = 0) => {
-      const bullet: Bullet3d = { id: 1, shooterId: "a", weapon: "pistol", x: -30, y, z, vx: 60, vy: 0, vz: 0, travelled: 0 };
-      return advanceBullets3d(open, [bullet], [body({ id: "b", y: 0 })], []).ended[0]?.x;
-    };
-    expect(at(45)).toBeCloseTo(-PLAYER_RADIUS);
-    expect(at(45, 19)).toBeCloseTo(-Math.sqrt(400 - 361));
-    expect(at(45, 21)).toBeUndefined();
-    expect(at(89)).toBeCloseTo(-Math.sqrt(400 - 361));
-    expect(at(89, 10)).toBeUndefined();
-    expect(at(1)).toBeCloseTo(-Math.sqrt(400 - 361));
-    expect(at(91)).toBeUndefined();
-    expect(at(-1)).toBeUndefined();
-  });
-
-  it("hit from straight above and below, and count a target they start in", () => {
-    const vertical = (y: number, vy: number) => advanceBullets3d(open, [{ id: 1, shooterId: "a", weapon: "pistol", x: 0, y, z: 0, vx: 0, vy, vz: 0, travelled: 0 }], [body({ id: "b", y: 0 })], []).ended[0]?.y;
-    expect(vertical(110, -40)).toBeCloseTo(PLAYER_HEIGHT);
-    expect(vertical(-20, 40)).toBeCloseTo(0);
-    expect(vertical(110, 40)).toBeUndefined();
-    expect(vertical(50, 40)).toBe(50);
-  });
-
-  it("meet a player who crosses the path within the tick, and never the shooter", () => {
-    const bullet: Bullet3d = { id: 1, shooterId: "a", weapon: "sniper", x: 0, y: 50, z: 0, vx: 75, vy: 0, vz: 0, travelled: 0 };
-    const [before, after] = [body({ id: "b", x: 40, z: -60 }), body({ id: "b", x: 40, z: 60 })];
-    expect(advanceBullets3d(open, [bullet], [after], [before]).ended).toMatchObject([{ reason: "hit" }]);
-    expect(advanceBullets3d(open, [bullet], [after], []).ended).toEqual([]);
-    expect(advanceBullets3d(open, [bullet], [body({ x: 40 })], []).ended).toEqual([]);
-  });
-
-  it("stop at what comes first: a wall, or the nearest player", () => {
-    const wall = worldOf(block([40, 41], [0, 60], [-100, 100]));
-    const fly = (y: number, ...targets: Body[]) =>
-      advanceBullets3d(wall, [{ id: 1, shooterId: "a", weapon: "sniper", x: 0, y, z: 0, vx: 75, vy: 0, vz: 0, travelled: 0 }], targets, []).ended[0];
-    const behind = body({ id: "b", x: 62 });
-    expect(fly(50, behind)).toMatchObject({ reason: "wall", x: 40, targetId: null, damage: 0 });
-    expect(fly(61, behind)).toMatchObject({ reason: "hit", targetId: "b" });
-    expect(fly(50, behind, body({ id: "c", x: 30 }))).toMatchObject({ reason: "hit", targetId: "c" });
-    expect(fly(61, body({ id: "d", x: 70 }), behind)).toMatchObject({ targetId: "b" });
-  });
-
-  it("do the damage of their gun, and the sniper less up close", () => {
-    expect(shoot("sniper", 0, [body({ id: "b", x: 200 })]).end.damage).toBe(GUNS_3D.sniper.closeDamage);
-    expect(shoot("sniper", 0, [body({ id: "b", x: 500 })]).end.damage).toBe(GUNS_3D.sniper.damage);
-    expect(shoot("smg", 0, [body({ id: "b", x: 100 })]).end.damage).toBe(GUNS_3D.smg.damage);
-  });
-
-  it("leave the eye along the aim, within the spread, from the seeded generator", () => {
-    const shooter = body({ x: 5, z: 7, yaw: Math.PI / 2, pitch: 0.4 });
-    const { fired, rng } = fireGun3d(shooter, "shotgun", 0, { seed: 3 }, 10);
-    expect(fired.map((b) => b.id)).toEqual([10, 11, 12, 13, 14, 15, 16, 17]);
-    expect(fireGun3d(shooter, "shotgun", 0, { seed: 3 }, 10)).toEqual({ fired, rng });
-    const { spread, speed } = GUNS_3D.shotgun;
-    for (const b of fired) {
-      expect(b).toMatchObject({ x: 5, y: shooter.y + EYE_HEIGHT, z: 7, shooterId: "a", weapon: "shotgun" });
-      expect(Math.hypot(b.vx, b.vy, b.vz)).toBeCloseTo(speed);
-      expect(Math.abs(Math.asin(b.vy / speed) - 0.4)).toBeLessThanOrEqual(spread + 1e-9);
-      expect(Math.abs(Math.atan2(b.vz, b.vx) - Math.PI / 2)).toBeLessThanOrEqual(spread + 1e-9);
-    }
-    const wild = fireGun3d(shooter, "pistol", 0.5, { seed: 3 }, 1).fired[0]!;
-    const calm = fireGun3d(shooter, "pistol", 0, { seed: 3 }, 1).fired[0]!;
-    expect(Math.abs(Math.asin(wild.vy / GUNS_3D.pistol.speed) - 0.4)).toBeGreaterThan(Math.abs(Math.asin(calm.vy / GUNS_3D.pistol.speed) - 0.4));
-  });
-
-  it("have no laser in 3D", () => {
-    expect(Object.keys(GUNS_3D)).toEqual(["pistol", "smg", "shotgun", "sniper"]);
+    expect(walls).toBeGreaterThan(200);
   });
 });
 
 describe("determinism in 3D", () => {
-  it("gives the same players and bullets for the same seed and inputs", () => {
+  it("gives the same players for the same seed and inputs", () => {
     const play = (seed: number) => {
       const draw = random(seed);
-      let rng: RngState = { seed };
       let bodies = ARENA_3D.spawns.map((_, i) => spawnBody(arena, `p${i}`, i));
-      let bullets: Bullet3d[] = [];
-      let nextId = 1;
       const seen: string[] = [];
       for (let t = 0; t < 600; t++) {
-        const before = bodies;
         bodies = separateBodies(arena, bodies.map((b) => moveBody(arena, b, input(draw() * 2 - 1, draw() * 2 - 1, { yaw: (draw() * 2 - 1) * Math.PI, pitch: draw() - 0.5, actions: draw() < 0.2 ? ACTION_JUMP : 0 }))));
-        bullets = advanceBullets3d(arena, bullets, bodies, before).flying;
-        if (t % 5 === 0) {
-          for (const b of bodies) {
-            const shot = fireGun3d(b, "shotgun", 0, rng, nextId);
-            rng = shot.rng;
-            nextId += shot.fired.length;
-            bullets.push(...shot.fired);
-          }
-        }
-        seen.push(JSON.stringify([bodies, bullets]));
+        seen.push(JSON.stringify(bodies));
       }
       return seen;
     };
