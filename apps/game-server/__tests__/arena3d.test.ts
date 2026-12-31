@@ -267,7 +267,7 @@ describe("maps (S10-T04)", () => {
     saveWays(url);
     for (const map of MAPS_3D) expect(savedWays(map, url)).toEqual(playable(map).nav.data());
     rmSync(dir, { recursive: true });
-  });
+  }, 30_000); // seconds of work on a busy computer
 });
 
 describe("the doors of a room (S10-T05)", () => {

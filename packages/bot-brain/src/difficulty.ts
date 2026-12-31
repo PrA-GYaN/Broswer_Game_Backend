@@ -22,8 +22,8 @@ export interface BotDifficulty {
 
 export const BOT_DIFFICULTIES = {
   easy: { reactionTicks: [11, 12], aimError: 0.35, fireDelayTicks: 20, dodgeChance: 0.1, aimError3d: 0.85, recoilControl: 0.2, healthSeekHp: 35 },
-  normal: { reactionTicks: [8, 11], aimError: 0.2, fireDelayTicks: 10, dodgeChance: 0.3, aimError3d: 0.6, recoilControl: 0.5, healthSeekHp: 50 },
-  hard: { reactionTicks: [6, 7], aimError: 0.08, fireDelayTicks: 2, dodgeChance: 0.6, aimError3d: 0.3, recoilControl: 0.85, healthSeekHp: 65 },
+  normal: { reactionTicks: [8, 11], aimError: 0.13, fireDelayTicks: 10, dodgeChance: 0.3, aimError3d: 0.64, recoilControl: 0.5, healthSeekHp: 50 },
+  hard: { reactionTicks: [6, 7], aimError: 0.05, fireDelayTicks: 2, dodgeChance: 0.6, aimError3d: 0.4, recoilControl: 0.85, healthSeekHp: 65 },
 } as const satisfies Record<string, BotDifficulty>;
 
 export type BotDifficultyName = keyof typeof BOT_DIFFICULTIES;

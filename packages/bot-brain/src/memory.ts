@@ -1,5 +1,6 @@
-import { nextRandom, type GameState, type PlayerId, type RngState } from "@pragyan0000/arena-game-core";
+import { FIRE_INTERVAL_TICKS, fireIntervalOf, nextRandom, type GameState, type PlayerId, type RngState, type WeaponId } from "@pragyan0000/arena-game-core";
 import type { BotDifficulty } from "./difficulty.js";
+import { STEADY, drifting, type Drift } from "./motion.js";
 
 /** Everything a bot carries from one tick to the next. Never changed in place. */
 export interface BotMemory {
@@ -14,8 +15,16 @@ export interface BotMemory {
   /** Which way round it circles its target, and until when. */
   readonly strafe: 1 | -1;
   readonly strafeUntil: number;
-  /** The next shot: how far off it will be, and how long after the weapon is ready it comes. */
-  readonly aimOffset: number;
+  /** Who it is after. */
+  readonly targetId: PlayerId | undefined;
+  /** What it does about them: go closer, circle them, or back off while it does. */
+  readonly stance: "closing in" | "circling" | "backing off";
+  /** The keys it holds down, and since when. */
+  readonly keys: { readonly x: -1 | 0 | 1; readonly y: -1 | 0 | 1 };
+  readonly keysSince: number;
+  /** How far off its aim is. */
+  readonly drift: Drift;
+  /** How long after the weapon is ready the next shot comes. */
   readonly fireDelay: number;
   /** The last enemy shot it noticed, by the tick the shooter can fire again. It decides about each shot once. */
   readonly noticedShot: number;
@@ -30,7 +39,7 @@ export function createBotMemory(id: PlayerId, matchSeed: number, difficulty: Bot
   const [min, max] = difficulty.reactionTicks;
   const [roll, afterReaction] = nextRandom({ seed });
   const [side, rng] = nextRandom(afterReaction);
-  return withNextShot({
+  const memory: BotMemory = {
     id,
     difficulty,
     reactionTicks: min + Math.floor(roll * (max - min + 1)),
@@ -39,17 +48,27 @@ export function createBotMemory(id: PlayerId, matchSeed: number, difficulty: Bot
     seen: [],
     strafe: side < 0.5 ? 1 : -1,
     strafeUntil: 0,
-    aimOffset: 0,
+    targetId: undefined,
+    stance: "closing in",
+    keys: { x: 0, y: 0 },
+    keysSince: 0,
+    drift: STEADY,
     fireDelay: 0,
     noticedShot: 0,
     noticedBullet: 0,
-  });
+  };
+  return withNextShot(memory, "laser", 0);
 }
 
-/** Draws the error and the delay of the next shot. */
-export function withNextShot(memory: BotMemory): BotMemory {
+/** After a shot, at `tick`: when the next one comes, and how far off it will be. */
+export function withNextShot(memory: BotMemory, weapon: WeaponId, tick: number): BotMemory {
   const [error, afterError] = nextRandom(memory.rng);
   const [delay, rng] = nextRandom(afterError);
   const { aimError, fireDelayTicks } = memory.difficulty;
-  return { ...memory, rng, aimOffset: (2 * error - 1) * aimError, fireDelay: Math.floor(delay * (fireDelayTicks + 1)) };
+  const fireDelay = Math.floor(delay * (fireDelayTicks + 1));
+  const next = { yaw: (2 * error - 1) * aimError, pitch: 0 };
+  return { ...memory, rng, fireDelay, drift: drifting(memory.drift, next, tick, tick + fireIntervalOf(weapon) + hesitation(weapon, fireDelay)) };
 }
+
+/** Its hesitation is meant for a laser. Whoever holds the trigger of a faster gun hesitates less. */
+export const hesitation = (weapon: WeaponId, fireDelay: number): number => Math.floor(fireDelay * Math.min(1, fireIntervalOf(weapon) / FIRE_INTERVAL_TICKS));

@@ -3,7 +3,6 @@ import {
   ACTION_FIRE,
   ACTION_RELOAD,
   ACTION_SHIELD,
-  FIRE_INTERVAL_TICKS,
   LASER_RANGE,
   PLAYER_RADIUS,
   TICK_RATE,
@@ -14,11 +13,13 @@ import {
   nextZoneShrink,
   type GameState,
   type MatchState,
+  type PlayerId,
   type PlayerState,
   type Zone,
 } from "@pragyan0000/arena-game-core";
 import type { InputMsg } from "@pragyan0000/arena-protocol";
-import { withNextShot, type BotMemory } from "./memory.js";
+import { hesitation, withNextShot, type BotMemory } from "./memory.js";
+import { EASY_TURN_CLASSIC, MUCH_CLOSER, errorAt, turned, wrapAngle } from "./motion.js";
 import { TACTICS, flightTicks } from "./weapons.js";
 
 type Point = { readonly x: number; readonly y: number };
@@ -34,6 +35,11 @@ const RELOAD_BELOW = 0.5;
 const THREAT_ANGLE = 0.3;
 /** It circles the same way round for 1 to 2 s. */
 const STRAFE_TICKS = TICK_RATE;
+/** It goes on with closing in, circling or backing off until it is this much past the distance for it. Otherwise it would change its mind in every tick there. */
+const WELL_BEYOND = 1.15;
+/** Fingers hold a key for this long, and longer if the next direction is only an eighth of a turn away: between two of them it would go back and forth. */
+const KEEP_TICKS = 4;
+const KEEP_NEARLY_RIGHT_TICKS = 10;
 
 /** The input of one bot for the tick after `state`, and its memory for the next call. Undefined once it is out. */
 export function decide(state: GameState, before: BotMemory): [input: InputMsg | undefined, memory: BotMemory] {
@@ -42,26 +48,28 @@ export function decide(state: GameState, before: BotMemory): [input: InputMsg | 
 
   const tick = state.tick + 1; // the tick the input is judged in
   let memory = remember(state, before);
-  const target = nearestEnemy(memory.seen[0]!, self);
+  const target = nearestEnemy(memory.seen[0]!, self, memory.targetId);
+  memory = { ...memory, targetId: target?.id };
 
   const [steered, goal] = steer(state, memory, self, target, tick);
-  let move = goal;
+  memory = keeping(steered, goal, tick);
+  let move = memory.keys;
   let actions = 0;
-  memory = steered;
 
   let aim = self.aim;
   if (target) {
     const at = aimPoint(memory, self, target);
     const away = distance(self, at);
     // A hand is off by a distance on the screen, not by an angle, so far targets are not harder in proportion.
-    const error = memory.aimOffset * Math.min(1, LASER_RANGE / away);
-    aim = wrapAngle(angleTo(self, at) + error);
+    const error = errorAt(memory.drift, tick).yaw * TACTICS[self.weapon].care * Math.min(1, LASER_RANGE / away);
+    const wanted = wrapAngle(angleTo(self, at) + error);
+    aim = turned(self.aim, wanted, EASY_TURN_CLASSIC);
     const inRange = away <= TACTICS[self.weapon].fire + PLAYER_RADIUS;
-    // Its hesitation is meant for a laser. Whoever holds the trigger of a faster gun hesitates less.
-    const delay = Math.floor(memory.fireDelay * Math.min(1, fireIntervalOf(self.weapon) / FIRE_INTERVAL_TICKS));
-    if (inRange && tick >= self.fireReadyAt + delay && tick >= self.reloadUntil) {
+    // On its body is good enough.
+    const isOnTarget = Math.abs(wrapAngle(wanted - aim)) <= PLAYER_RADIUS / away;
+    if (inRange && isOnTarget && tick >= self.fireReadyAt + hesitation(self.weapon, memory.fireDelay) && tick >= self.reloadUntil) {
       actions |= ACTION_FIRE;
-      memory = withNextShot(memory);
+      memory = withNextShot(memory, self.weapon, tick);
     }
   }
   const magazine = gunOf(self)?.magazine ?? 0;
@@ -84,12 +92,13 @@ function remember(state: GameState, memory: BotMemory): BotMemory {
   return { ...memory, seen };
 }
 
-/** The nearest living enemy, where the bot believes them to be. The arena has no walls, so everybody is visible. */
-function nearestEnemy(known: GameState, self: PlayerState): PlayerState | undefined {
+/** The nearest living enemy, where the bot believes them to be, or still the `last` one if nobody is much closer. The arena has no walls, so everybody is visible. */
+function nearestEnemy(known: GameState, self: PlayerState, last: PlayerId | undefined): PlayerState | undefined {
+  const away = (enemy: PlayerState) => distance(self, enemy) * (enemy.id === last ? MUCH_CLOSER : 1);
   let nearest: PlayerState | undefined;
   for (const enemy of known.players) {
     if (enemy.id === self.id || !enemy.alive) continue;
-    if (!nearest || distance(self, enemy) < distance(self, nearest)) nearest = enemy;
+    if (!nearest || away(enemy) < away(nearest)) nearest = enemy;
   }
   return nearest;
 }
@@ -121,19 +130,30 @@ function steer(state: GameState, memory: BotMemory, self: PlayerState, target: P
 
   const away = distance(self, target);
   const { approach, retreat } = TACTICS[self.weapon];
-  if (away > approach) return [memory, toward(self, target)];
-  let next = memory;
+  const closesIn = away > approach * (memory.stance === "closing in" ? 1 : WELL_BEYOND);
+  if (closesIn) return [{ ...memory, stance: "closing in" }, toward(self, target)];
+  const backsOff = away < retreat * (memory.stance === "backing off" ? WELL_BEYOND : 1);
+  let next: BotMemory = { ...memory, stance: backsOff ? "backing off" : "circling" };
   if (tick >= memory.strafeUntil) {
     const [side, afterSide] = nextRandom(memory.rng);
     const [length, rng] = nextRandom(afterSide);
-    next = { ...memory, rng, strafe: side < 0.5 ? 1 : -1, strafeUntil: tick + STRAFE_TICKS + Math.floor(length * STRAFE_TICKS) };
+    next = { ...next, rng, strafe: side < 0.5 ? 1 : -1, strafeUntil: tick + STRAFE_TICKS + Math.floor(length * STRAFE_TICKS) };
   }
   const quarter = (next.strafe * Math.PI) / 2;
-  const heading = angleTo(self, target) + (away < retreat ? 1.5 * quarter : quarter);
+  const heading = angleTo(self, target) + (backsOff ? 1.5 * quarter : quarter);
   const move = inDirection(heading);
   // Circling must not lead out of the zone.
   const ahead = { x: self.x + move.x * ZONE_MARGIN, y: self.y + move.y * ZONE_MARGIN };
   return [next, match && isOutsideZone(match.zone, ahead) ? toward(self, match.zone) : move];
+}
+
+/** Holds down the keys for `next`, or for a moment still the last ones. */
+function keeping(memory: BotMemory, next: { x: Axis; y: Axis }, tick: number): BotMemory {
+  const { keys, keysSince } = memory;
+  const isStanding = (keys.x === 0 && keys.y === 0) || (next.x === 0 && next.y === 0);
+  const isNearlyRight = Math.abs(next.x - keys.x) + Math.abs(next.y - keys.y) <= 1;
+  if (!isStanding && tick < keysSince + (isNearlyRight ? KEEP_NEARLY_RIGHT_TICKS : KEEP_TICKS)) return memory;
+  return next.x === keys.x && next.y === keys.y ? memory : { ...memory, keys: next, keysSince: tick };
 }
 
 /** The zone to stay in: the next one when the shrink is near, and a little smaller than it really is. */
@@ -202,12 +222,6 @@ function distance(a: Point, b: Point): number {
 
 function angleTo(from: Point, to: Point): number {
   return Math.atan2(to.y - from.y, to.x - from.x);
-}
-
-/** The same angle in [-π, π], the range InputMsg accepts. */
-function wrapAngle(angle: number): number {
-  if (angle > Math.PI) return angle - 2 * Math.PI;
-  return angle < -Math.PI ? angle + 2 * Math.PI : angle;
 }
 
 /** The movement keys that come closest to a direction: one of eight. */
