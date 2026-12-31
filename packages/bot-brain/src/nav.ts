@@ -5,7 +5,7 @@
  * points of a grid by the rules of game-core, and by jumping if walking doesn't do. Where
  * it gets, a bot gets too, so there is no second description of the map to keep in step.
  */
-import { ACTION_JUMP, PLAYER_SPEED, moveBody, spawnBody, type Body, type PlayerInput3d, type Vec3, type World3d } from "@pragyan0000/arena-game-core";
+import { ACTION_JUMP, PLAYER_SPEED, moveBody, spawnBody, trace, type Body, type PlayerInput3d, type Vec3, type World3d } from "@pragyan0000/arena-game-core";
 
 const CELL = 40;
 /** A way to a neighbour that takes longer than this is none. */
@@ -19,6 +19,10 @@ const RAISED = 90;
 /** Longer than any list of links: at most a few for each of the 8 neighbours. */
 const NO_LINK = 255;
 const NEIGHBOURS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const;
+/** Somebody who runs along a wall any closer than this catches on it. */
+const CLEARANCE = 1 / 16;
+/** Of a cell, seen from its middle. */
+const CORNERS = [[CELL / 2, CELL / 2], [-CELL / 2, CELL / 2], [-CELL / 2, -CELL / 2], [CELL / 2, -CELL / 2]] as const;
 
 export interface Link {
   readonly to: number;
@@ -61,6 +65,8 @@ export class NavMap {
    * what routesTo has worked out. One byte each, as a large map has thousands of places.
    */
   readonly #routes = new Map<number, Uint8Array>();
+  /** By place: whether there is ground under its whole cell. Only a memory of what isFirm has found. */
+  readonly #firm: Array<boolean | undefined> = [];
 
   /** Works out the ways of the map, unless `known` has them from an earlier `data()` for the same map and rules. */
   constructor(world: World3d, known?: NavData) {
@@ -135,6 +141,26 @@ export class NavMap {
       nearest = this.#nearestOf(nearest === undefined ? around : [nearest, ...around], at);
     }
     return nearest ?? this.#nearestOf(this.places.keys(), at)!;
+  }
+
+  /** Whether somebody can run straight from one point to another on the same level: with nothing in the way, and ground under them all along. */
+  isStraight(world: World3d, from: Vec3, to: Vec3): boolean {
+    if (Math.abs(to.y - from.y) > 1) return false;
+    const path = { x: to.x - from.x, y: 0, z: to.z - from.z };
+    const steps = Math.ceil(Math.sqrt(path.x ** 2 + path.z ** 2) / (CELL / 4));
+    for (let i = 1; i < steps; i++) {
+      const cell = this.#cells.get(this.#cellAt(from.x + (path.x * i) / steps, from.z + (path.z * i) / steps));
+      if (!cell?.some((place) => Math.abs(this.places[place]!.y - from.y) <= 1 && this.#isFirm(world, place))) return false;
+    }
+    return trace(world.forBodies, { x: from.x, y: Math.max(from.y, to.y), z: from.z }, path, CLEARANCE) === null;
+  }
+
+  /** At the edge of a platform somebody can stand in the middle of a cell, and fall next to it. */
+  #isFirm(world: World3d, place: number): boolean {
+    return (this.#firm[place] ??= CORNERS.every(([dx, dz]) => {
+      const { x, y, z } = this.places[place]!;
+      return trace(world.forPoints, { x: x + dx, y: y + 1, z: z + dz }, { x: 0, y: -2, z: 0 }, 0) !== null;
+    }));
   }
 
   /** The first link of the best way from one place to another. Undefined if it is the same place. */

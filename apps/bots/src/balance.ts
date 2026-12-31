@@ -53,8 +53,8 @@ export interface MatchReport {
   readonly peakBullets: number;
 }
 
-/** Plays one match to its end, with one bot for each weapon in the list. They start at random places. */
-export function playMatch(seed: number, weapons: readonly WeaponId[], difficulty: BotDifficulty): MatchReport {
+/** Plays one match to its end, with one bot for each weapon in the list. They start at random places. `watch` sees every tick. */
+export function playMatch(seed: number, weapons: readonly WeaponId[], difficulty: BotDifficulty, watch?: (state: GameState) => void): MatchReport {
   let state = createState(seed);
   const memories = new Map<string, BotMemory>();
   const counts = new Map<string, { shots: number; reloads: number; hits: number; refused: number }>();
@@ -115,6 +115,7 @@ export function playMatch(seed: number, weapons: readonly WeaponId[], difficulty
     }
     peakBullets = Math.max(peakBullets, state.guns.bullets.length);
     state = checkMatchEnd(updateMatch(state));
+    watch?.(state);
   }
   state = clearBullets(state).state;
   const players = standings(state).map((standing) => ({ ...standing, ...counts.get(standing.id)!, weapon: weapons[Number(standing.id.slice(4)) - 1]! }));

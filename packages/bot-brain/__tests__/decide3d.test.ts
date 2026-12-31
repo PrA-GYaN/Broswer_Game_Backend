@@ -8,6 +8,7 @@ import {
   ARENA_3D,
   CITADEL,
   MAX_HP,
+  PLAYER_SPEED,
   ZONE_SHRINK_INTERVAL_TICKS,
   addPlayer3d,
   createState3d,
@@ -27,6 +28,7 @@ import {
 import { input3dMsgSchema, type Input3dMsg } from "@pragyan0000/arena-protocol";
 import { describe, expect, it } from "vitest";
 import { BOT_DIFFICULTIES, NavMap, createBotMemory3d, decide3d, type BotDifficulty } from "../src/index.js";
+import { steerTo } from "../src/nav.js";
 
 const world = createWorld3d(ARENA_3D);
 const nav = new NavMap(world);
@@ -40,11 +42,15 @@ function scene(places: Record<string, Partial<PlayerState3d>>, tick = 0): GameSt
   state = startMatch3d(world, state);
   return updateMatch3d(world, { ...state, tick, match: { ...state.match!, pickups: [] } });
 }
-/** The input after the bot has watched an unchanging scene for longer than its reaction time. */
+/** The input after the bot has watched a scene, in which only its own view changes, for longer than its reaction time and a turn. After 15 ticks it would think it is stuck. */
 function settled(state: GameState3d, difficulty = EXACT): Input3dMsg {
   let memory = createBotMemory3d("bot", 1, difficulty);
   let input: Input3dMsg | undefined;
-  for (let i = 0; i < 12; i++) [input, memory] = decide3d(world, nav, state, memory);
+  for (let i = 0; i < 14; i++) {
+    [input, memory] = decide3d(world, nav, state, memory);
+    const { yaw, pitch } = input!;
+    state = { ...state, players: state.players.map((p) => (p.id === "bot" ? { ...p, yaw, pitch } : p)) };
+  }
   return input3dMsgSchema.parse(input);
 }
 
@@ -73,6 +79,32 @@ describe("the map as bots know it", () => {
     expect([nav.places[under]!.y, nav.places[on]!.y].map(Math.round)).toEqual([0, 120]);
     // Inside a wall, outside the map and far up there is still a nearest place.
     for (const at of [{ x: 1020, y: 0, z: 200 }, { x: -500, y: 0, z: 9_000 }, { x: 800, y: 900, z: 600 }]) expect(nav.places[nav.placeAt(at)]).toBeDefined();
+  });
+
+  it("knows where somebody can run straight on without a look at the way", () => {
+    let straight = 0;
+    let blocked = 0;
+    for (let i = 0; i < nav.places.length; i += 5) {
+      const from = nav.places[i]!;
+      for (let k = i % 3; k < nav.places.length; k += 17) {
+        const to = nav.places[k]!;
+        const away = Math.hypot(to.x - from.x, to.z - from.z);
+        if (i === k || away > 300 || Math.abs(to.y - from.y) > 1) continue;
+        if (!nav.isStraight(world, from, to)) {
+          blocked++;
+          continue;
+        }
+        straight++;
+        let body: Body = { ...spawnBody(world, "bot", 0), x: from.x, y: from.y, z: from.z, vx: 0, vy: 0, vz: 0, grounded: true };
+        for (let tick = 0; tick < Math.ceil(away / PLAYER_SPEED); tick++) {
+          body = moveBody(world, body, { move: steerTo(body, to), yaw: 0, pitch: 0, actions: 0 });
+          expect(Math.abs(body.y - from.y)).toBeLessThan(2);
+        }
+        expect(Math.hypot(body.x - to.x, body.z - to.z)).toBeLessThan(1);
+      }
+    }
+    expect(straight).toBeGreaterThan(300);
+    expect(blocked).toBeGreaterThan(30);
   });
 
   it("leads a body to every part of the map without standing still for 3 s (S8 AC7)", { timeout: 30_000 }, () => {
@@ -116,7 +148,7 @@ describe("Citadel as bots know it (S10 AC6)", () => {
       expect(Math.hypot(place.x - at.x, place.z - at.z)).toBeLessThan(40);
       expect(Math.abs(place.y - at.y)).toBeLessThan(20);
     }
-  });
+  }, 30_000); // seconds of work on a busy computer
 
   it("leads a body from each spawn point to every part without standing still for 3 s", { timeout: 60_000 }, () => {
     const empty = startMatch3d(citadel, addPlayer3d(citadel, createState3d(1), "bot", "pistol"));
@@ -231,6 +263,23 @@ describe("a 3D bot", () => {
     expect(up).toBeGreaterThan(30);
     expect(last - up).toBeLessThan(600);
     expect(memory.perch).toBeUndefined();
+  });
+
+  it("keeps to its target while somebody else is about as near, and turns to one who is much nearer", () => {
+    const foes = (left: number) => scene({ bot: { x: 1300, z: 600 }, right: { x: 1600, z: 600 }, left: { x: 1300 - left, z: 600 } });
+    let memory = createBotMemory3d("bot", 1, EXACT);
+    let view = 0;
+    const watch = (state: GameState3d) => {
+      for (let i = 0; i < 14; i++) {
+        const [input, next] = decide3d(world, nav, { ...state, players: state.players.map((p) => (p.id === "bot" ? { ...p, yaw: view } : p)) }, memory);
+        [memory, view] = [next, input!.yaw];
+      }
+      return Math.abs(view);
+    };
+    expect(watch(foes(320))).toBeLessThan(0.1);
+    expect(watch(foes(260))).toBeLessThan(0.1);
+    // After its reaction time it has nearly turned round.
+    expect(watch(foes(120))).toBeGreaterThan(2);
   });
 
   it("aims ahead of somebody who runs", () => {

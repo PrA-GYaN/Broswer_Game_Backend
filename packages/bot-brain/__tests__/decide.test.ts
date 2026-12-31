@@ -44,11 +44,15 @@ function match(places: Record<string, Place>, tick = 0): GameState {
   const state = startMatch({ ...createState(7), players });
   return updateMatch({ ...state, tick, match: { ...state.match!, pickups: [] } });
 }
-/** The input after the bot has watched an unchanging scene for longer than its reaction time. */
+/** The input after the bot has watched a scene, in which only its own aim changes, for longer than its reaction time and a turn. */
 function settled(state: GameState, difficulty: BotDifficulty = EXACT, id = "bot"): InputMsg {
   let memory = createBotMemory(id, 1, difficulty);
   let input: InputMsg | undefined;
-  for (let i = 0; i < 15; i++) [input, memory] = decide(state, memory);
+  for (let i = 0; i < 20; i++) {
+    [input, memory] = decide(state, memory);
+    const { aim } = input!;
+    state = { ...state, players: state.players.map((p) => (p.id === id ? { ...p, aim } : p)) };
+  }
   return input!;
 }
 
@@ -76,6 +80,39 @@ describe("decide", () => {
     expect(far).toMatchObject({ actions: 0, move: { x: 1, y: 0 } });
   });
 
+  it("keeps to its target while somebody else is about as near, and turns to one who is much nearer", () => {
+    const foes = (left: number, aim: number) => match({ bot: { ...CENTRE, aim }, right: { x: CENTRE.x + 200, y: CENTRE.y }, left: { x: CENTRE.x - left, y: CENTRE.y } });
+    let memory = createBotMemory("bot", 1, EXACT);
+    let aim = 0;
+    const watch = (left: number) => {
+      for (let i = 0; i < 20; i++) {
+        const [input, next] = decide(foes(left, aim), memory);
+        [memory, aim] = [next, input!.aim];
+      }
+      return Math.abs(aim);
+    };
+    expect(watch(220)).toBe(0);
+    expect(watch(170)).toBe(0);
+    expect(watch(100)).toBeGreaterThan(3);
+  });
+
+  it("holds a direction for a moment, also between two that are as good", () => {
+    // The foe is a sixteenth of a turn off the axis: in between two of the eight ways to run.
+    const heading = Math.PI / 8;
+    let state = match({ bot: { ...CENTRE, x: 300 }, foe: { x: 300 + 900 * Math.cos(heading), y: CENTRE.y + 900 * Math.sin(heading) } });
+    let memory = createBotMemory("bot", 1, EXACT);
+    const ways: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      const [input, next] = decide(state, memory);
+      memory = next;
+      ways.push(JSON.stringify(input!.move));
+      state = stepWithActions(state, new Map([["bot", input!]])).state;
+    }
+    const changes = ways.flatMap((way, i) => (i > 0 && way !== ways[i - 1] ? [i] : []));
+    expect(changes.length).toBeGreaterThan(1);
+    for (let i = 1; i < changes.length; i++) expect(changes[i]! - changes[i - 1]!).toBeGreaterThanOrEqual(10);
+  });
+
   it("doesn't ask for a shot that isn't ready", () => {
     expect(settled(match({ bot: { ...CENTRE, fireReadyAt: 50 }, foe: { x: CENTRE.x + 200, y: CENTRE.y } })).actions).toBe(0);
   });
@@ -89,12 +126,12 @@ describe("decide", () => {
     const left = match({ bot: CENTRE, foe: { x: CENTRE.x - 200, y: CENTRE.y } });
     let memory = createBotMemory("bot", 1, EXACT);
     for (let i = 0; i < 10; i++) [, memory] = decide(right, memory);
-    const aims = Array.from({ length: 7 }, () => {
+    const turns = Array.from({ length: 7 }, () => {
       const [input, next] = decide(left, memory);
       memory = next;
-      return Math.round(Math.abs(input!.aim));
+      return input!.aim !== 0;
     });
-    expect(aims).toEqual([0, 0, 0, 0, 0, 0, 3]);
+    expect(turns).toEqual([false, false, false, false, false, false, true]);
   });
 
   it("goes back into the zone first, whatever else is going on", () => {
